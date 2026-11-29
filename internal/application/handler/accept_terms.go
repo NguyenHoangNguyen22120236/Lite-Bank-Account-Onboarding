@@ -18,6 +18,8 @@ type AcceptTermsService interface {
 
 func (h *Handler) AcceptTerms(ctx context.Context, req *connect.Request[onboardingv1.AcceptTermsRequest]) (*connect.Response[onboardingv1.AcceptTermsResponse], error) {
 	if err := h.acceptTerms.AcceptTerms(ctx, req.Msg.GetApplicationId(), req.Msg.GetTermId()); err != nil {
+		level, attrs := failureDetails("accept_terms", req.Msg.GetApplicationId(), err)
+		h.logger.Log(ctx, level, "AcceptTerms request failed", attrs...)
 		switch {
 		case errors.Is(err, service.ErrInvalidApplicationID):
 			return nil, connect.NewError(connect.CodeInvalidArgument, service.ErrInvalidApplicationID)

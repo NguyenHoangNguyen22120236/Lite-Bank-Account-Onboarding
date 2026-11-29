@@ -55,14 +55,16 @@ func NewTermsAcceptedSignal(applicationID, termID string) TermsAcceptedSignal {
 
 // OnboardingWorkflow records terms and identity, then waits for future business Activities.
 func OnboardingWorkflow(ctx temporalworkflow.Context, applicationID string) error {
-	temporalworkflow.GetSignalChannel(ctx, TermsAccepted)
-	temporalworkflow.GetSignalChannel(ctx, IdentitySubmitted)
+	logger := temporalworkflow.GetLogger(ctx)
+	logger.Info("Onboarding workflow started; waiting for terms", "application_id", applicationID)
 	if err := awaitTermsAccepted(ctx, applicationID); err != nil {
 		return err
 	}
+	logger.Info("Terms signal consumed; waiting for identity", "application_id", applicationID)
 	if err := awaitIdentitySubmitted(ctx, applicationID); err != nil {
 		return err
 	}
+	logger.Info("Identity signal consumed; waiting for future processing", "application_id", applicationID)
 	return temporalworkflow.Await(ctx, func() bool { return false })
 }
 

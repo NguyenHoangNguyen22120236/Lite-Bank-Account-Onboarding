@@ -25,6 +25,8 @@ func (h *Handler) SubmitIdentity(ctx context.Context, req *connect.Request[onboa
 	}
 	app, err := h.submitIdentity.SubmitIdentity(ctx, req.Msg.GetApplicationId(), identity)
 	if err != nil {
+		level, attrs := failureDetails("submit_identity", req.Msg.GetApplicationId(), err)
+		h.logger.Log(ctx, level, "SubmitIdentity request failed", attrs...)
 		switch {
 		case errors.Is(err, service.ErrInvalidApplicationID):
 			return nil, connect.NewError(connect.CodeInvalidArgument, service.ErrInvalidApplicationID)
@@ -52,6 +54,8 @@ func (h *Handler) SubmitIdentity(ctx context.Context, req *connect.Request[onboa
 	}
 	status, ok := onboardingv1.ApplicationStatus_value[string(app.Status)]
 	if !app.Status.Valid() || !ok {
+		level, attrs := failureDetails("submit_identity", app.ApplicationID.String(), errors.New("map application response: invalid application status"))
+		h.logger.Log(ctx, level, "SubmitIdentity response mapping failed", attrs...)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("invalid application status"))
 	}
 	return connect.NewResponse(&onboardingv1.SubmitIdentityResponse{

@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.14.0] - 2026-11-29
+
+Structured process, request, and Temporal logging.
+
+### Added
+
+- Shared Go slog configuration with LOG_LEVEL and LOG_FORMAT settings, text/JSON stdout output, service fields, and source locations. Invalid settings fail startup.
+- Application handler failure classification and logging before sanitized RPC mapping; service logs for committed changes, exact replays, terminal delivery skips, and Temporal acceptance.
+- Replay-aware workflow milestone logs for startup, terms consumption, and identity consumption; a process logging guide and example environment settings.
+
+### Changed
+
+- Configure Application, Third-party, and Worker process logging after loading .env; route Temporal SDK logs through the structured logger. Third-party now loads the root .env too.
+- Inject narrow logger interfaces into application handlers and services. Existing handler callers default to slog.Default; service callers without a logger discard logs.
+- Wrap application errors with operation, transaction-step, and post-commit delivery context while preserving errors.Is classification and sanitized RPC responses.
+- Obtain each workflow Signal channel in its corresponding wait instead of eagerly initializing both channels at workflow entry; align architecture documentation.
+- Advance VERSION and README to 0.14.0 and document logging configuration.
+
+### Limitations
+
+- Logs do not provide durable business auditing or close the PostgreSQL-to-Temporal delivery gap. Request interceptors and detailed adapter timing remain deferred; Account remains a placeholder.
+- Historical workflow replay compatibility remains unverified. No protobuf or database schema changes are included.
+
+### Verification
+
+- Release documentation checked against the working-tree changes. No application tests or live PostgreSQL/Temporal integration tests were run for this documentation update; no new logging tests are included in the current changes.
+
 ## [0.13.0] - 2026-11-29
 
 Direct post-commit IdentitySubmitted signaling (PR 11).

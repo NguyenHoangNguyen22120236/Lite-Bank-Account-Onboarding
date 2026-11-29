@@ -136,8 +136,8 @@ Later duplicates remain buffered and cannot repeat the completed terms step. The
 worker performs no database writes, Activities, or network I/O. Buffered duplicates
 can accumulate during long waits; revisit their handling before adding workflow
 completion or Continue-As-New. Consuming them would not remove history events.
-Temporal buffers early Signals. PR 11 obtains both channels at workflow entry,
-then consumes identity only after terms. Identity validation checks the matching
+Temporal buffers early Signals. Each wait obtains its own channel;
+identity is consumed only after terms. Identity validation checks the matching
 application, version=1, and expected event ID. ReceiveAsync drops corrupt payloads
 without blocking cancellation inside a selector callback. After identity, the
 workflow waits indefinitely without scheduling Activities. Completed gates never
