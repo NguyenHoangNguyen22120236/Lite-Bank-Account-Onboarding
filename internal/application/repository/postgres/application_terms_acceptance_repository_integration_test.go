@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -26,7 +27,7 @@ import (
 func acceptTermsRPC(ctx context.Context, pool *pgxpool.Pool, id, term string) *httptest.ResponseRecorder {
 	r := NewApplicationRepository(pool)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(pool), r), service.NewSubmitIdentityService(NewTransactor(pool), r)))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(pool), r, successfulTermsSignaler()), service.NewSubmitIdentityService(NewTransactor(pool), r)))
 	body, err := protojson.Marshal(&onboardingv1.AcceptTermsRequest{ApplicationId: id, TermId: term})
 	if err != nil {
 		panic(err)
@@ -37,6 +38,14 @@ func acceptTermsRPC(ctx context.Context, pool *pgxpool.Pool, id, term string) *h
 	response := httptest.NewRecorder()
 	rpc.ServeHTTP(response, req)
 	return response
+}
+
+// Persistence tests keep delivery external. Service unit tests verify the exact
+// Signal calls; these existing integration tests verify real PostgreSQL behavior.
+func successfulTermsSignaler() *MockTermsAcceptedSignaler {
+	signaler := &MockTermsAcceptedSignaler{}
+	signaler.On("SignalTermsAccepted", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	return signaler
 }
 
 func assertTermsRPC(t *testing.T, response *httptest.ResponseRecorder, status int, code string) {

@@ -59,7 +59,7 @@ func TestIntegrationServiceTransactionsRollbackAssociatedRecords(t *testing.T) {
 	t.Run("terms insert rolled back after status failure", func(t *testing.T) {
 		app := termsFixture(t, ctx, pool, domain.ApplicationStatusPendingTermsAcceptance)
 		transactor := NewTransactor(statusFailureDB(t, pool))
-		err := service.NewAcceptTermsService(transactor, apps).AcceptTerms(ctx, app.ApplicationID.String(), "v1")
+		err := service.NewAcceptTermsService(transactor, apps, NewMockTermsAcceptedSignaler(t)).AcceptTerms(ctx, app.ApplicationID.String(), "v1")
 		require.ErrorIs(t, err, repository.ErrDatabase)
 		require.Empty(t, readTerms(t, ctx, pool, app.ApplicationID), "terms survived failed status update")
 		got, err := NewApplicationRepository(pool).GetByID(ctx, app.ApplicationID)

@@ -2,9 +2,9 @@
 
 Protobuf files in api/proto/onboarding/v1 are authoritative. PR 09 corrects the
 PR 08 architecture to direct Main BE-to-Temporal SDK calls. StartApplication
-persists pending terms then ensures startup. AcceptTerms has no Signal;
+persists pending terms then ensures startup. PR 10 adds post-commit TermsAccepted;
 SubmitIdentity commits pending verification without starting or signaling Temporal.
-The minimal deterministic workflow only waits. Review, GetApplication,
+The workflow consumes terms then waits at identity submission. Review, GetApplication,
 UpdateApplicationStatus, sanctions screening, and account processing remain staged.
 
 Customer-action data/status commit through service-owned Transactor.WithinTx.
@@ -76,16 +76,24 @@ whitespace-only, or contain NUL; its original case and whitespace are preserved.
 The first acceptance atomically records the term and advances
 `PENDING_TERMS_ACCEPTANCE` to `PENDING_IDENTITY_SUBMISSION`.
 This flow permits one distinct term per application. Repeating the same recorded
-term at any later state returns `accepted=true` without changing persisted data.
+term at any later state preserves persisted data. Nonterminal replay redelivers
+TermsAccepted and returns `accepted=true` after Temporal accepts delivery;
+terminal replay returns `accepted=true` without signaling.
 A different recorded term returns `AlreadyExists`; an invalid transition or
 an acceptance already present in the initial state returns `FailedPrecondition`.
 Invalid input returns `InvalidArgument`, an absent application returns `NotFound`,
 and database failures return sanitized `Internal` errors. Cancellation and
 deadlines return `Canceled` and `DeadlineExceeded` when observed by the request;
-errors after commit do not imply rollback. Future TermsAccepted signaling uses
-a direct post-commit SDK call with explicit
-idempotent retry semantics. PR 09 only persists acceptance and status; it does
-not signal or start Temporal.
+errors after commit do not imply rollback. PR 10 sends TermsAccepted directly
+after successful commit with application_id as Workflow ID and caller context
+capped at three seconds. Transient delivery failures return `Unavailable`;
+missing/closed targets return `FailedPrecondition` for reconciliation. Unknown
+delivery failures return sanitized `Internal`. Replay the exact application_id
+and term_id after failed/uncertain delivery; acceptance is not rolled back.
+An uncertain commit makes no intentional delivery; exact replay resolves it.
+No background recovery or implicit workflow startup occurs. If startup is missing,
+retry StartApplication with its original request_id before replaying AcceptTerms.
+Temporal acceptance does not mean workflow processing has completed.
 
 ### API 3 — SubmitIdentity
 
@@ -445,5 +453,8 @@ side effects must be reconciled before technical failure classification.
 
 Internal TermsAccepted/IdentitySubmitted messages carry application ID, stable
 event ID, type/version, and committed reference. They are distinct from public
-RPCs; exact payload/read/result schemas remain future work. Notification outcome
+RPCs. PR 10 TermsAccepted carries application_id, event_id, version=1, and term_id;
+the Signal name supplies the type and the application/term pair is the committed
+reference. Event identity encoding is fixed in architecture.md. Identity payload,
+owned-data read, and result schemas remain future work. Notification outcome
 tracking and permanent review-request replay storage also require design.

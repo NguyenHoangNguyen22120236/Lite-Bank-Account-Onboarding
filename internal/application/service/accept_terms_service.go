@@ -19,13 +19,19 @@ type AcceptTermsRepository interface {
 	AdvanceAfterTerms(context.Context, domain.TermsAcceptance) error
 }
 
+// TermsAcceptedSignaler delivers a committed acceptance fact to orchestration.
+type TermsAcceptedSignaler interface {
+	SignalTermsAccepted(context.Context, string, string) error
+}
+
 type AcceptTermsService struct {
 	transactor Transactor
 	repository AcceptTermsRepository
+	signaler   TermsAcceptedSignaler
 }
 
-func NewAcceptTermsService(transactor Transactor, repository AcceptTermsRepository) *AcceptTermsService {
-	return &AcceptTermsService{transactor: transactor, repository: repository}
+func NewAcceptTermsService(transactor Transactor, repository AcceptTermsRepository, signaler TermsAcceptedSignaler) *AcceptTermsService {
+	return &AcceptTermsService{transactor: transactor, repository: repository, signaler: signaler}
 }
 
 func (s *AcceptTermsService) AcceptTerms(ctx context.Context, applicationID, termID string) error {
@@ -40,6 +46,7 @@ func (s *AcceptTermsService) AcceptTerms(ctx context.Context, applicationID, ter
 		AcceptanceID: uuid.New(), ApplicationID: id,
 		TermID: termID, AcceptedAt: time.Now().UTC(),
 	}
+	var terminal bool
 	if err := s.transactor.WithinTx(ctx, func(txCtx context.Context) error {
 		app, err := s.repository.GetByIDForUpdate(txCtx, id)
 		if err != nil {
@@ -53,6 +60,7 @@ func (s *AcceptTermsService) AcceptTerms(ctx context.Context, applicationID, ter
 		if err != nil {
 			return err
 		}
+		terminal = app.Status.Terminal()
 		if replay {
 			return nil
 		}
@@ -62,6 +70,17 @@ func (s *AcceptTermsService) AcceptTerms(ctx context.Context, applicationID, ter
 		return s.repository.AdvanceAfterTerms(txCtx, acceptance)
 	}); err != nil {
 		return fmt.Errorf("accept terms: %w", err)
+	}
+	if terminal {
+		return nil
+	}
+	// Even exact replay redelivers after the read-only transaction commits.
+	// Delivery failure cannot undo the already committed business acceptance.
+	if s.signaler == nil {
+		return ErrTermsSignalDelivery
+	}
+	if err := s.signaler.SignalTermsAccepted(ctx, id.String(), termID); err != nil {
+		return fmt.Errorf("signal accepted terms: %w", err)
 	}
 	return nil
 }

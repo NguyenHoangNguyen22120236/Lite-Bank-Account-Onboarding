@@ -14,3 +14,9 @@ var (
 	ErrWorkflowUnavailable       = errors.New("workflow startup unavailable; retry StartApplication with the same request_id")
 	ErrWorkflowStartup           = errors.New("could not establish workflow startup")
 )
+
+var (
+	ErrTermsSignalUnavailable    = errors.New("terms signal unavailable; acceptance may be committed; retry AcceptTerms with the same application_id and term_id")
+	ErrTermsSignalReconciliation = errors.New("terms signal target missing or closed; acceptance may be committed; workflow reconciliation required")
+	ErrTermsSignalDelivery       = errors.New("could not deliver terms signal; acceptance may be committed")
+)

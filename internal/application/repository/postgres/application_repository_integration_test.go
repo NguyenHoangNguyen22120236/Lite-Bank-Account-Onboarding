@@ -191,7 +191,7 @@ func TestIntegrationStartApplication(t *testing.T) {
 		starter := NewMockWorkflowStarter(t)
 		starter.EXPECT().EnsureStarted(mock.Anything, mock.Anything, mock.Anything).Return(service.WorkflowStartEstablished, nil).Maybe()
 		_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-			service.NewStartApplicationService(r, starter), service.NewAcceptTermsService(NewTransactor(pool), r), service.NewSubmitIdentityService(NewTransactor(pool), r)))
+			service.NewStartApplicationService(r, starter), service.NewAcceptTermsService(NewTransactor(pool), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(pool), r)))
 		body, err := protojson.Marshal(&onboardingv1.StartApplicationRequest{RequestId: input})
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, onboardingv1connect.ApplicationServiceStartApplicationProcedure, bytes.NewReader(body)).WithContext(ctx)

@@ -54,7 +54,7 @@ func run() error {
 	transactor := applicationpostgres.NewTransactor(pool)
 	applicationHandler := handler.New(
 		service.NewStartApplicationService(applicationRepository, applicationworkflow.New(temporalClient, temporalConfig.TaskQueue)),
-		service.NewAcceptTermsService(transactor, applicationRepository),
+		service.NewAcceptTermsService(transactor, applicationRepository, applicationworkflow.NewSignaler(temporalClient)),
 		service.NewSubmitIdentityService(transactor, applicationRepository),
 	)
 

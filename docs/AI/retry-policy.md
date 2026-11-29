@@ -4,7 +4,8 @@ PR 09 uses direct Main BE-to-Temporal SDK communication. StartApplication persis
 first, then uses the caller context capped at three seconds to ensure startup.
 There is no application retry loop, outbox, dispatcher, delivery table, or
 background recovery. Retry failed or uncertain startup with the same request_id.
-Signals, Updates, Activities, and expiration below are future work.
+PR 10 adds TermsAccepted delivery after commit. Identity Signals, Updates,
+Activities, and expiration below remain future work.
 
 ## Outcome rules
 
@@ -28,9 +29,9 @@ A committed application remains even if startup or the response fails.
 | Commit result is uncertain | Resolve by stable request/action identity; do not assume rollback or send uncommitted data |
 | Crash after commit, before delivery | Application can remain without a workflow until same-request StartApplication retry |
 | Start accepted, response lost | Retry StartApplication with the same request_id; resolve the same application_id |
-| Startup pending while customer acts | PR 09 commits business actions only; retry StartApplication to establish startup |
+| Startup pending while customer acts | Terms may commit before delivery fails; retry StartApplication with original request_id, then replay AcceptTerms |
 | Duplicate/reordered Signal | Retain facts; guard phase and prerequisites; no repeated transition |
-| Signal target missing | Future policy must reconcile persisted state; no blind SignalWithStart |
+| Signal target missing or closed | FailedPrecondition; reconcile workflow startup/history; no SignalWithStart or automatic restart |
 | Workflow already closed | Compare persisted outcome; return reconciliation error for incompatible state; never recreate retained closed executions |
 | Worker offline/restarted | Server retains accepted history; durable waits resume when compatible worker returns |
 | Review Update timeout after acceptance | Retry same review_request_id/payload; return durable result |
@@ -62,9 +63,35 @@ before retry. Terminal database state blocks ordinary terminal replay. A stale
 in-flight start cannot be atomic with a concurrent terminal write; PR 09 introduces
 no workflow business writer and later writers must account for this boundary.
 
-Future Signal retries must be idempotent and at least once when retried; direct
-communication does not guarantee eventual delivery. Define their API retry policy
-in the signaling PRs, without promising an unimplemented background recovery path.
+## PR 10 terms delivery
+
+After a successful WithinTx return, AcceptTerms calls TermsAcceptedSignaler.
+Exact nonterminal replay sends the same event without rewriting business data;
+exact terminal replay returns success without delivery. Validation and transaction
+errors, including uncertain commit, make no intentional Signal call. Replay the
+same application_id and exact term_id to resolve persistence and retry delivery.
+
+SignalWorkflow uses the caller context capped at three seconds, Workflow ID equal
+to application_id, and empty Run ID. There is no service retry loop. Transient
+Unavailable/Internal/ResourceExhausted map to sanitized Unavailable. Missing/closed
+targets and FailedPrecondition map to reconciliation FailedPrecondition; unknown
+failures map to Internal. Cancellation/deadline retain their codes. Never infer
+rollback from an error after commit, including a lost acknowledgment.
+
+A crash between commit and delivery can strand the workflow until exact AcceptTerms
+replay. If startup never happened, first retry StartApplication with its original
+request_id; lost history or incompatible closure needs operational reconciliation.
+Neither API automatically restarts closed runs. No autonomous delivery is promised.
+
+The Signal name supplies type; version=1 and deterministic event_id accompany
+application_id and term_id as a committed composite reference (see architecture.md).
+Early delivery is buffered. The terms wait returns after the first valid event;
+later duplicates remain buffered without repeating that step. The workflow waits
+for future identity signaling without processing business Activities.
+
+Terminal suppression uses the locked snapshot. A subsequent terminal transition
+can race an already in-flight delivery; no network I/O is moved into a transaction
+to prevent it. Stable facts and workflow guards must tolerate that stale message.
 
 ## Downstream classification
 
