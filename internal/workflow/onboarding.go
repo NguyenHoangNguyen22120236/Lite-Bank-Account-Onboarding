@@ -24,6 +24,8 @@ type TermsAcceptedSignal struct {
 func NewTermsAcceptedSignal(applicationID, termID string) TermsAcceptedSignal {
 	// A slice of strings always marshals successfully. Freeze this encoding and
 	// namespace for v1: changing them would change replay/redelivery identity.
+	// JSON serialization of this fixed-order string slice is deterministic.
+	//workflowcheck:ignore
 	identity, _ := json.Marshal([]string{"lite-bank/onboarding/TermsAccepted/v1", applicationID, termID})
 	return TermsAcceptedSignal{
 		ApplicationID: applicationID, TermID: termID, Version: 1,
