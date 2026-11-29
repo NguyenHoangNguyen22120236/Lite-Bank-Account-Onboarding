@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.12.2] - 2026-11-29
+
+Mockery-generated mocks for Temporal startup adapter unit tests.
+
+### Changed
+
+- Add the startup adapter's consumer-owned Client interface to .mockery.yml and generate MockClient through make mocks.
+- Replace the handwritten startupClient with generated mock expectations, preserving deadline, startup-option, duplicate-classification, and error assertions; enforce call counts with Once.
+- Remove startupRun because the adapter ignores the returned WorkflowRun; successful unit-test calls return nil, nil.
+- Preserve the real-client recording wrapper in the live Temporal integration test. Production behavior, API contracts, and database schema are unchanged.
+- Advance VERSION and README to 0.12.2 and document Temporal adapter mock coverage.
+
+### Verification
+
+- Startup and terms signal unit tests passed before and after the refactor using go test ./internal/application/workflow -run '^(TestStartup|TestTerms)'.
+- The full workflow package test failed before the refactor because the configured test Temporal server could not be reached; live integration verification remains outstanding.
+
 ## [0.12.1] - 2026-11-29
 
 Temporal workflow determinism checks in CI and local tooling.

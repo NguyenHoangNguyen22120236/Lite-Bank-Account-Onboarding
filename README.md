@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.12.1** — Temporal workflow determinism checks in CI and local tooling. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.12.2** — Mockery-generated mocks for Temporal startup adapter unit tests. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. Exact nonterminal replay redelivers without business writes; terminal replay skips signaling. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION without starting or signaling Temporal. Customer actions use PostgreSQL row locks and durable replay. The worker consumes the first valid terms signal, then waits durably at the identity stage. Identity signaling, Updates, business Activities, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -368,7 +368,10 @@ The event encoding and workflow behavior are unchanged. Static analysis suppleme
 workflow tests; it does not prove historical replay compatibility.
 
 Tests use Testify assertions and Mockery-generated mocks for application service
-dependencies, PostgreSQL database interfaces, and pgx transaction/row interfaces.
+dependencies, Temporal startup and signal client interfaces, PostgreSQL database
+interfaces, and pgx transaction/row interfaces. Startup adapter unit tests use
+`MockClient` with explicit call expectations; the live Temporal integration test
+retains a recording wrapper around the real SDK client to compare returned run IDs.
 With Mockery installed separately and available on `PATH`, run `make mocks`
 (or `mockery --config .mockery.yml`) from the repository root to regenerate the
 test mocks. Configuration lives in `.mockery.yml`; generated mocks are committed
