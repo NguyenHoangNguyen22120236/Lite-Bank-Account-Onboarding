@@ -18,13 +18,19 @@ type SubmitIdentityRepository interface {
 	InsertIdentity(context.Context, domain.Identity) error
 }
 
+// IdentitySubmittedSignaler delivers the committed identity reference to orchestration.
+type IdentitySubmittedSignaler interface {
+	SignalIdentitySubmitted(context.Context, string) error
+}
+
 type SubmitIdentityService struct {
 	transactor Transactor
 	repository SubmitIdentityRepository
+	signaler   IdentitySubmittedSignaler
 }
 
-func NewSubmitIdentityService(transactor Transactor, repository SubmitIdentityRepository) *SubmitIdentityService {
-	return &SubmitIdentityService{transactor: transactor, repository: repository}
+func NewSubmitIdentityService(transactor Transactor, repository SubmitIdentityRepository, signaler IdentitySubmittedSignaler) *SubmitIdentityService {
+	return &SubmitIdentityService{transactor: transactor, repository: repository, signaler: signaler}
 }
 
 func (s *SubmitIdentityService) SubmitIdentity(ctx context.Context, applicationID string, input *domain.Identity) (domain.Application, error) {
@@ -67,6 +73,17 @@ func (s *SubmitIdentityService) SubmitIdentity(ctx context.Context, applicationI
 	})
 	if err != nil {
 		return domain.Application{}, fmt.Errorf("submit identity: %w", err)
+	}
+	if app.Status.Terminal() {
+		return app, nil
+	}
+	// Exact nonterminal replay also redelivers after its read-only transaction.
+	// Delivery failure cannot undo the committed identity or business status.
+	if s.signaler == nil {
+		return domain.Application{}, ErrIdentitySignalDelivery
+	}
+	if err := s.signaler.SignalIdentitySubmitted(ctx, id.String()); err != nil {
+		return domain.Application{}, fmt.Errorf("signal submitted identity: %w", err)
 	}
 	return app, nil
 }

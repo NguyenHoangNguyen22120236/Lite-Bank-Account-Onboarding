@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.13.0] - 2026-11-29
+
+Direct post-commit IdentitySubmitted signaling (PR 11).
+
+### Added
+
+- Inject the consumer-owned IdentitySubmittedSignaler into SubmitIdentityService and deliver after successful transaction commit.
+- Define a version=1 Signal containing application_id and a stable UUIDv5 event_id, without sensitive identity data.
+- Consume identity after terms in the workflow, supporting early/reordered delivery, duplicates, invalid payloads, delayed Signals, and cancellation. Remain waiting after identity without scheduling business Activities.
+- Extend service, adapter, and Temporal SDK workflow tests; generate identity signaler mocks through Mockery.
+
+### Changed
+
+- Redeliver exact nonterminal identity replays without rewriting business data; skip delivery for terminal replays.
+- Share the existing Signaler, SignalClient, three-second caller-bound timeout, and sanitized error classification across terms and identity delivery.
+- Map transient delivery failures to Unavailable, missing/closed targets and FailedPrecondition to reconciliation FailedPrecondition, and unexpected failures to Internal; preserve cancellation and deadline codes.
+- Update application wiring, existing repository integration-test dependencies, and architecture/API/retry documentation. Consolidate workflow cancellation tests across the three waiting stages.
+- Advance VERSION and README to 0.13.0.
+
+### Limitations
+
+- Delivery failures never undo committed identity/status. Retry SubmitIdentity with the same application_id and exact identity; resolve missing startup or terms delivery first when needed.
+- No outbox, background recovery, implicit startup, or closed-workflow restart. No domain, repository implementation, protobuf, or database migration changes.
+- Updates, business Activities, expiration, and account processing remain deferred. Historical replay tests are outside this PR's scope; compatibility with deployed executions is unverified.
+
+### Verification
+
+- Service, adapter, and workflow tests passed. The broader ordinary test run passed with integration/API tests explicitly excluded: go test -skip '^(TestIntegration|TestVerifyIdentityAPI$)' ./...
+- make workflowcheck, make vet, make build, make fmt, and git diff --check passed; mocks regenerated with make mocks.
+- Live PostgreSQL/Temporal integration tests were not run in an approved disposable environment. Race tests could not start because the configured C compiler lacks 64-bit support.
+- Workflow tests passed before and after cancellation-test consolidation. Tests were not rerun for this release-documentation update.
+
 ## [0.12.2] - 2026-11-29
 
 Mockery-generated mocks for Temporal startup adapter unit tests.

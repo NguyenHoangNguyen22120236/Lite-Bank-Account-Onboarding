@@ -1,8 +1,9 @@
 # Onboarding lifecycle
 
 This is the future orchestration target, corrected in PR 09 to direct SDK calls.
-PR 09 implements startup; PR 10 adds post-commit TermsAccepted and a durable terms
-wait. Identity signaling, Updates, Activities, and timers remain staged. Status labels omit
+PR 09 implements startup; PR 10 adds post-commit TermsAccepted; PR 11 adds
+IdentitySubmitted. Both waits are durable; the workflow keeps waiting after
+identity. Updates, Activities, and timers remain staged. Status labels omit
 APPLICATION_STATUS_. EXPIRED requires a future additive contract/schema change.
 
 ```mermaid
@@ -79,7 +80,8 @@ reconciliation rather than inference of a business outcome.
 PR 09 starts Temporal after persistence without changing business status. Failed
 or uncertain startup requires StartApplication retry with the same request_id.
 A crash in this gap has no autonomous recovery. SubmitIdentity commits pending
-verification without signaling until PR 11. PR 10 consumes TermsAccepted and then
-waits indefinitely at identity submission. Exact nonterminal AcceptTerms replay
-redelivers without business writes; terminal replay skips Temporal. Delivery errors
-do not undo acceptance; retry the exact action after resolving startup if needed.
+verification then sends IdentitySubmitted in PR 11. The workflow consumes terms,
+then identity, and waits indefinitely without business Activities. Exact
+nonterminal replay of either action redelivers without business writes; terminal
+replay skips Temporal. Delivery errors do not undo committed data/status; retry
+the exact action after resolving startup and missing terms delivery if needed.

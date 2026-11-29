@@ -115,10 +115,10 @@ Do not silently invent or change requirements.
 
 ## 4. Temporal Principles
 
-Approved direct communication architecture (PR 09 startup; PR 10 terms Signal; remaining orchestration is staged):
+Approved direct communication architecture (PR 09 startup; PR 10 terms Signal; PR 11 identity Signal; remaining orchestration is staged):
 
 - StartApplication persists PENDING_TERMS_ACCEPTANCE, then calls the existing Temporal SDK adapter after commit. Workflow ID equals application_id. Startup never advances business status.
-- AcceptTerms and SubmitIdentity persist business data and status atomically through service-owned Transactor.WithinTx. AcceptTerms sends TermsAccepted directly after commit, including exact nonterminal replay without business writes. Terminal replays skip signaling. Identity signaling remains staged for PR 11.
+- AcceptTerms and SubmitIdentity persist business data and status atomically through service-owned Transactor.WithinTx. They send TermsAccepted and IdentitySubmitted directly after commit, including exact nonterminal replay without business writes. Terminal replays skip signaling. The workflow consumes terms then identity and remains waiting without business Activities.
 - Do not introduce Transactional Outbox, dispatchers, or delivery tables. Failed or uncertain startup is recovered by retrying StartApplication with the same request_id. A crash after commit can leave an application without a workflow until retry; no autonomous recovery is guaranteed.
 - Treat delivery as at least once. Use stable event identities and tolerate early, duplicate, delayed, and reordered Signals.
 - Use Temporal Updates for human review. Serialize competing decisions and complete successfully only after Main BE persists the audit, request result, and business transition.

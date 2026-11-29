@@ -52,10 +52,11 @@ func run() error {
 	mux := http.NewServeMux()
 	applicationRepository := applicationpostgres.NewApplicationRepository(pool)
 	transactor := applicationpostgres.NewTransactor(pool)
+	signaler := applicationworkflow.NewSignaler(temporalClient)
 	applicationHandler := handler.New(
 		service.NewStartApplicationService(applicationRepository, applicationworkflow.New(temporalClient, temporalConfig.TaskQueue)),
-		service.NewAcceptTermsService(transactor, applicationRepository, applicationworkflow.NewSignaler(temporalClient)),
-		service.NewSubmitIdentityService(transactor, applicationRepository),
+		service.NewAcceptTermsService(transactor, applicationRepository, signaler),
+		service.NewSubmitIdentityService(transactor, applicationRepository, signaler),
 	)
 
 	path, rpcHandler :=
