@@ -39,4 +39,5 @@ packages:
             pkgname: postgres
   github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/workflow:
     interfaces:
+      Client:
       SignalClient:
