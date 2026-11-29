@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.13.0** — Direct post-commit IdentitySubmitted signaling (PR 11). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.14.0** — Structured process, request, and Temporal logging. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity and remains durably waiting. Updates, business Activities, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -23,6 +23,7 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |   |-- AI/                        # Mermaid diagrams, retry policy, and table descriptions
 |   `-- Human/                     # Links to original diagram sources
 |-- internal/
+|   |-- platform/logging/          # Shared slog configuration for host processes
 |   |-- platform/postgres/         # Reusable pgxpool connection lifecycle helper
 |   |-- platform/temporal/         # Shared Temporal configuration and client lifecycle
 |   |-- account/                  # Domain, handler, service, and repository placeholders
@@ -96,6 +97,7 @@ activities remain deferred.
 - [Business onboarding flow](docs/AI/onboarding-flow.md)
 - [Happy-case and human-review sequences](docs/AI/onboarding-sequence.md)
 - [Downstream retry policy](docs/AI/retry-policy.md)
+- [Process logging and sensitive-data rules](docs/AI/logging.md)
 - [Database tables and relationships](docs/AI/db.md)
 - Original sources: [system diagrams](docs/Human/diagrams.md) and [database diagram](docs/Human/db.md)
 
@@ -112,6 +114,21 @@ The diagrams describe intended behavior, including later cloud deployment, rathe
 - Network access to download container images and Go dependencies on the first run.
 
 Run all commands from the repository root. Only PostgreSQL and Temporal run in Docker. Application, Account, Third-party, and Temporal Worker run on the host; Account remains a placeholder; Worker polls Temporal.
+
+### Logging
+
+Application, Third-party, and Worker load logging settings from the shell or root
+`.env`, with shell values taking priority. `LOG_LEVEL` accepts `debug`, `info`,
+`warn`, or `error` (default `info`); `LOG_FORMAT` accepts `text` or `json`
+(default `text`). Invalid settings stop startup.
+
+Configured logs go to stdout with service and source fields; no log file is
+created. Application handlers log classified failures before sanitized RPC error
+mapping. Services log committed changes at info and replay/delivery details at
+debug. Temporal SDK logs share the process logger; workflow milestones use
+Temporal's replay-aware logger. Identity fields, request bodies, credentials, and
+term text must stay out of logs. Logs are operational diagnostics, not durable
+business audit records or delivery recovery. See the [logging guide](docs/AI/logging.md).
 
 ### Start local infrastructure
 

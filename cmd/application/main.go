@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,13 +16,15 @@ import (
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/service"
 	applicationworkflow "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/workflow"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/platform/config"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/platform/logging"
 	platformpostgres "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/platform/postgres"
 	platformtemporal "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/platform/temporal"
 )
 
 func main() {
 	if err := run(); err != nil {
-		log.Fatal(err)
+		slog.Error("Application service stopped", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -30,6 +32,10 @@ func run() error {
 	if err := config.LoadDotEnv(".env"); err != nil {
 		return err
 	}
+	if err := logging.Configure("application"); err != nil {
+		return err
+	}
+	slog.Debug("Initializing dependencies")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -42,7 +48,7 @@ func run() error {
 	defer pool.Close()
 	temporalConfig := platformtemporal.FromEnv()
 	temporalCtx, temporalCancel := context.WithTimeout(ctx, 10*time.Second)
-	temporalClient, err := platformtemporal.Open(temporalCtx, temporalConfig)
+	temporalClient, err := platformtemporal.Open(temporalCtx, temporalConfig, slog.Default())
 	temporalCancel()
 	if err != nil {
 		return err
@@ -54,9 +60,10 @@ func run() error {
 	transactor := applicationpostgres.NewTransactor(pool)
 	signaler := applicationworkflow.NewSignaler(temporalClient)
 	applicationHandler := handler.New(
-		service.NewStartApplicationService(applicationRepository, applicationworkflow.New(temporalClient, temporalConfig.TaskQueue)),
-		service.NewAcceptTermsService(transactor, applicationRepository, signaler),
-		service.NewSubmitIdentityService(transactor, applicationRepository, signaler),
+		service.NewStartApplicationService(applicationRepository, applicationworkflow.New(temporalClient, temporalConfig.TaskQueue), slog.Default().With("component", "start_application")),
+		service.NewAcceptTermsService(transactor, applicationRepository, signaler, slog.Default().With("component", "accept_terms")),
+		service.NewSubmitIdentityService(transactor, applicationRepository, signaler, slog.Default().With("component", "submit_identity")),
+		slog.Default().With("component", "application_handler"),
 	)
 
 	path, rpcHandler :=
@@ -74,7 +81,7 @@ func run() error {
 
 	addr := ":8080"
 
-	log.Printf("ApplicationService running on %s", addr)
+	slog.Info("Starting application HTTP server", "address", addr)
 
 	server := &http.Server{
 		Addr:              addr,
@@ -90,12 +97,14 @@ func run() error {
 		}
 		return err
 	case <-ctx.Done():
+		slog.Info("Shutting down application HTTP server")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			_ = server.Close()
 			return err
 		}
+		slog.Info("Application HTTP server stopped")
 		return nil
 	}
 }

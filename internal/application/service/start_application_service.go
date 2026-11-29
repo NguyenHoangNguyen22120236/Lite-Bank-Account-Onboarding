@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,10 +22,11 @@ type StartApplicationRepository interface {
 type StartApplicationService struct {
 	repository StartApplicationRepository
 	starter    WorkflowStarter
+	logger     Logger
 }
 
-func NewStartApplicationService(repository StartApplicationRepository, starter WorkflowStarter) *StartApplicationService {
-	return &StartApplicationService{repository: repository, starter: starter}
+func NewStartApplicationService(repository StartApplicationRepository, starter WorkflowStarter, loggers ...Logger) *StartApplicationService {
+	return &StartApplicationService{repository: repository, starter: starter, logger: useLogger(loggers)}
 }
 
 func (s *StartApplicationService) StartApplication(ctx context.Context, requestID string) (domain.Application, error) {
@@ -46,6 +48,13 @@ func (s *StartApplicationService) StartApplication(ctx context.Context, requestI
 			return domain.Application{}, fmt.Errorf("replay application: %w", err)
 		}
 		app = existing
+		s.logger.Log(ctx, slog.LevelDebug, "Application replay resolved", "application_id", app.ApplicationID.String())
+	} else {
+		s.logger.Log(ctx, slog.LevelInfo, "Application persisted", "application_id", app.ApplicationID.String(), "status", string(app.Status))
 	}
-	return s.startWorkflow(ctx, app)
+	current, err := s.startWorkflow(ctx, app)
+	if err != nil {
+		return domain.Application{}, fmt.Errorf("start application workflow application_id=%s: %w", app.ApplicationID, err)
+	}
+	return current, nil
 }

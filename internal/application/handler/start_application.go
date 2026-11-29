@@ -18,6 +18,8 @@ type StartApplicationService interface {
 func (h *Handler) StartApplication(ctx context.Context, req *connect.Request[onboardingv1.StartApplicationRequest]) (*connect.Response[onboardingv1.StartApplicationResponse], error) {
 	app, err := h.startApplication.StartApplication(ctx, req.Msg.GetRequestId())
 	if err != nil {
+		level, attrs := failureDetails("start_application", "", err)
+		h.logger.Log(ctx, level, "StartApplication request failed", attrs...)
 		switch {
 		case errors.Is(err, service.ErrWorkflowClosed), errors.Is(err, service.ErrWorkflowStateInconsistent):
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("workflow requires operational reconciliation"))
@@ -35,6 +37,8 @@ func (h *Handler) StartApplication(ctx context.Context, req *connect.Request[onb
 	}
 	status, ok := onboardingv1.ApplicationStatus_value[string(app.Status)]
 	if !app.Status.Valid() || !ok {
+		level, attrs := failureDetails("start_application", app.ApplicationID.String(), errors.New("map application response: invalid application status"))
+		h.logger.Log(ctx, level, "StartApplication response mapping failed", attrs...)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("invalid application status"))
 	}
 	return connect.NewResponse(&onboardingv1.StartApplicationResponse{

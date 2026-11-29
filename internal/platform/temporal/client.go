@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"go.temporal.io/sdk/client"
+	temporallog "go.temporal.io/sdk/log"
+	"log/slog"
 	"os"
 )
 
@@ -25,8 +27,11 @@ func setting(key, fallback string) string {
 }
 
 // Open owns no retry loop. The caller bounds connection setup and closes the client.
-func Open(ctx context.Context, cfg Config) (client.Client, error) {
-	c, err := client.DialContext(ctx, client.Options{HostPort: cfg.Address, Namespace: cfg.Namespace})
+func Open(ctx context.Context, cfg Config, logger *slog.Logger) (client.Client, error) {
+	c, err := client.DialContext(ctx, client.Options{
+		HostPort: cfg.Address, Namespace: cfg.Namespace,
+		Logger: temporallog.NewStructuredLogger(logger.With("component", "temporal")),
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

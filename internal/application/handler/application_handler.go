@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"connectrpc.com/connect"
 
@@ -14,12 +15,17 @@ type Handler struct {
 	startApplication StartApplicationService
 	acceptTerms      AcceptTermsService
 	submitIdentity   SubmitIdentityService
+	logger           Logger
 }
 
 var _ onboardingv1connect.ApplicationServiceHandler = (*Handler)(nil)
 
-func New(startApplication StartApplicationService, acceptTerms AcceptTermsService, submitIdentity SubmitIdentityService) *Handler {
-	return &Handler{startApplication: startApplication, acceptTerms: acceptTerms, submitIdentity: submitIdentity}
+func New(startApplication StartApplicationService, acceptTerms AcceptTermsService, submitIdentity SubmitIdentityService, loggers ...Logger) *Handler {
+	var logger Logger = slog.Default()
+	if len(loggers) > 0 && loggers[0] != nil {
+		logger = loggers[0]
+	}
+	return &Handler{startApplication: startApplication, acceptTerms: acceptTerms, submitIdentity: submitIdentity, logger: logger}
 }
 
 func (h *Handler) ReviewApplication(context.Context, *connect.Request[onboardingv1.ReviewApplicationRequest]) (*connect.Response[onboardingv1.ReviewApplicationResponse], error) {
