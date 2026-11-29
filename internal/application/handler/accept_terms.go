@@ -29,6 +29,12 @@ func (h *Handler) AcceptTerms(ctx context.Context, req *connect.Request[onboardi
 			return nil, connect.NewError(connect.CodeAlreadyExists, domain.ErrConflictingTerms)
 		case errors.Is(err, domain.ErrInvalidTermsState):
 			return nil, connect.NewError(connect.CodeFailedPrecondition, domain.ErrInvalidTermsState)
+		case errors.Is(err, service.ErrTermsSignalUnavailable):
+			return nil, connect.NewError(connect.CodeUnavailable, service.ErrTermsSignalUnavailable)
+		case errors.Is(err, service.ErrTermsSignalReconciliation):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, service.ErrTermsSignalReconciliation)
+		case errors.Is(err, service.ErrTermsSignalDelivery):
+			return nil, connect.NewError(connect.CodeInternal, service.ErrTermsSignalDelivery)
 		case errors.Is(err, context.Canceled):
 			return nil, connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
 		case errors.Is(err, context.DeadlineExceeded):

@@ -6,11 +6,13 @@ PR 09 corrects the PR 08 design to direct Main BE-to-Temporal SDK calls.
 Protobuf files remain authoritative. Future contracts and migrations need approval.
 
 StartApplication persists pending terms and then ensures startup. AcceptTerms
-commits acceptance. SubmitIdentity commits identity and pending verification
+commits acceptance and sends TermsAccepted directly after commit in PR 10.
+SubmitIdentity commits identity and pending verification
 atomically, without calling Temporal. Until PR 11 introduces identity signaling,
 pending verification means ready for processing, not that a verification task has
-started. The worker still executes only Await(false). Signals, Updates, business
-Activities, automatic delivery recovery, and expiry are absent. ReviewApplication,
+started. The worker durably consumes TermsAccepted, then waits at the identity
+stage. Identity Signals, Updates, business Activities, automatic delivery recovery,
+and expiry are absent. ReviewApplication,
 GetApplication, and UpdateApplicationStatus remain Unimplemented. Account is a
 placeholder; VerifyIdentity uses immutable synthetic fixtures.
 
@@ -54,8 +56,9 @@ invariants, and transitions without I/O; pass time explicitly. Services do not
 depend on PostgreSQL drivers or Temporal SDK clients.
 
 StartApplicationService owns creation and startup through WorkflowStarter;
-AcceptTermsService and SubmitIdentityService own customer actions and future
-direct post-commit Signals. ReviewApplicationService
+AcceptTermsService owns terms acceptance and its TermsAcceptedSignaler port;
+SubmitIdentityService owns identity persistence and a future post-commit Signal.
+ReviewApplicationService
 authenticates/authorizes and submits the Update; a review-recording use case
 persists the accepted decision. Status and expiration use cases validate domain
 decisions before writing. Each consumer defines only its required repository and
@@ -105,14 +108,34 @@ retry. Terminal database state blocks ordinary terminal replay.
 
 AcceptTerms commits acceptance and PENDING_IDENTITY_SUBMISSION. SubmitIdentity
 commits identity and PENDING_IDENTITY_VERIFICATION under the existing parent-row
-lock. Neither sends a Signal in PR 09. Exact identity replay preserves current
+lock. PR 10 adds TermsAccepted after successful terms commit. Exact identity replay
+preserves current
 state, including legacy PENDING_WORKFLOW_START. The enum and unused conditional
 repository operation remain compatible; no legacy rows or executions are migrated.
 
-Future customer Signals use direct post-commit SDK calls. Their response and retry
-policy must address the delivery gap before implementation. Signals must tolerate
-duplicates and reordering and must not implicitly create workflows. Updates,
-Activities, and timers below remain future work.
+TermsAccepted uses a direct SDK SignalWorkflow call with application_id as Workflow
+ID and an empty Run ID. The caller context is capped at three seconds. Exact
+nonterminal acceptance replay resends without business writes; terminal replay
+skips delivery. Failed/uncertain delivery never rolls back acceptance. Retry the
+same application_id/term_id; no eventual delivery or autonomous recovery is promised.
+Missing/closed targets require reconciliation, never SignalWithStart. Updates,
+identity signaling, Activities, and timers below remain future work.
+
+The v1 payload is application_id, event_id, version=1, and term_id. The Signal
+name TermsAccepted supplies the type; (application_id, term_id) references the
+immutable committed acceptance. Event ID is UUIDv5 in uuid.NameSpaceURL over the
+JSON string array ["lite-bank/onboarding/TermsAccepted/v1", application_id, term_id].
+Canonical application UUID and exact term case/whitespace are preserved. Freeze
+this encoding for v1. No repository lookup of acceptance_id or schema change is needed.
+
+The worker registers the terms channel immediately, validates envelope identity
+and version, and returns from the terms wait after the first valid event. A selector
+waits for either a Signal or cancellation without an extra receiver coroutine.
+Later duplicates remain buffered and cannot repeat the completed terms step. The
+worker performs no database writes, Activities, or network I/O. Buffered duplicates
+can accumulate during long waits; revisit their handling before adding workflow
+completion or Continue-As-New. Consuming them would not remove history events.
+Temporal buffers early Signals. Identity consumption is not implemented in PR 10.
 
 Signal payloads carry application ID, event ID, event type/version, and committed
 record reference. Activities fetch authoritative data through Main BE APIs, which
@@ -173,8 +196,14 @@ failure; this supersedes the previous recoverable FAILED_TECHNICAL description.
 See db.md for the mismatch inventory. Still decide retry budgets, notification
 tracking, internal read/result contracts, authenticated reviewer propagation,
 review aggregate boundary, customer identity mapping, and user/customer ownership.
-Existing placeholder executions need replay-compatible versioning and explicit
-migration/reconciliation; deployment alone does not turn Await(false) into this
-lifecycle. Retain duplicate-start policies for retained executions and use terminal
+PR 09 placeholder histories contain no workflow commands beyond task processing.
+PR 10 adds command-free channel consumption and Await, so direct adoption is
+expected to preserve command replay without a GetVersion branch that strands old
+runs. No reset/restart or data migration is performed. An idle old run needs a new
+Signal/task; replay AcceptTerms to deliver a previously committed acceptance.
+Historical replay has no automated test coverage in PR 10; compatibility has not
+been verified against deployed histories. Verify actual histories before
+rolling out to existing runs; reconcile missing history or legacy inconsistent data.
+Retain duplicate-start policies for retained executions and use terminal
 application state to block terminal replay. Nonterminal history loss remains an
 operational reconciliation risk.

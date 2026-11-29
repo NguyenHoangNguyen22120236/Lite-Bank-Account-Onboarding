@@ -115,10 +115,10 @@ Do not silently invent or change requirements.
 
 ## 4. Temporal Principles
 
-Approved direct communication architecture (PR 09 startup; orchestration is staged):
+Approved direct communication architecture (PR 09 startup; PR 10 terms Signal; remaining orchestration is staged):
 
 - StartApplication persists PENDING_TERMS_ACCEPTANCE, then calls the existing Temporal SDK adapter after commit. Workflow ID equals application_id. Startup never advances business status.
-- AcceptTerms and SubmitIdentity persist business data and status atomically through service-owned Transactor.WithinTx. Future Signals are sent directly after commit; PR 09 does not implement them.
+- AcceptTerms and SubmitIdentity persist business data and status atomically through service-owned Transactor.WithinTx. AcceptTerms sends TermsAccepted directly after commit, including exact nonterminal replay without business writes. Terminal replays skip signaling. Identity signaling remains staged for PR 11.
 - Do not introduce Transactional Outbox, dispatchers, or delivery tables. Failed or uncertain startup is recovered by retrying StartApplication with the same request_id. A crash after commit can leave an application without a workflow until retry; no autonomous recovery is guaranteed.
 - Treat delivery as at least once. Use stable event identities and tolerate early, duplicate, delayed, and reordered Signals.
 - Use Temporal Updates for human review. Serialize competing decisions and complete successfully only after Main BE persists the audit, request result, and business transition.
@@ -187,6 +187,11 @@ DO NOT modify approved test expectations merely to make incorrect implementation
 
 ### 6.2 Testing Strategy
 
+- Do not write handler tests. Preserve existing tests unless removal is explicitly approved.
+- Each service implementation file and repository implementation file must have a corresponding test file; repository `_integration_test.go` files satisfy this convention.
+- Extend existing test files instead of creating redundant test files.
+- Avoid redundant test cases and unnecessary mocking. Use Mockery and Testify as described below.
+
 **Domain Layer — Unit Tests**
 
 - Test business rules, invariants, validation, and state transitions.
@@ -201,13 +206,14 @@ DO NOT modify approved test expectations merely to make incorrect implementation
 - Verify business orchestration, error propagation, transaction coordination, and idempotency.
 - Do not require a running database or external service.
 - Test observable behavior rather than unnecessary implementation details.
+- Write service integration tests only when necessary, with explicit justification for behavior that unit tests cannot adequately verify.
 
 **Repository Layer — Integration Tests**
 
 - Use real PostgreSQL for repository testing.
 - Test SQL execution, persistence, data mapping, constraints, locking, transactions, and rollback behavior.
 - Test concurrent database operations and persistence-level idempotency.
-- Do not introduce new repository unit tests that mock SQL or database drivers.
+- Write repository unit tests only when necessary, with explicit justification. SQL execution, constraints, locking, and transaction behavior require real PostgreSQL integration tests.
 - Preserve existing repository unit tests until their removal or replacement is explicitly approved.
 - Use isolated, disposable test databases.
 

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.12.0] - 2026-11-29
+
+Direct post-commit TermsAccepted signaling (PR 10).
+
+### Added
+
+- Deliver a versioned TermsAccepted signal with a deterministic event ID derived from the application and exact term ID.
+- Consume the first valid terms signal in the workflow, tolerate early and duplicate delivery, ignore invalid events, and support cancellation while waiting.
+- Add service, signal-adapter, and Temporal workflow tests for post-commit delivery, replay, stable event identity, error classification, deadlines, and cancellation; regenerate affected Mockery mocks.
+
+### Changed
+
+- Signal after AcceptTerms commits acceptance and PENDING_IDENTITY_SUBMISSION; exact nonterminal replay redelivers without business writes, while terminal replay skips Temporal.
+- Map transient delivery failures to Unavailable, missing or closed targets to reconciliation FailedPrecondition, and unknown failures to sanitized Internal errors; preserve cancellation and deadline errors.
+- Separate Temporal startup and signaling adapters, rename startup files to temporal_starter_client, and wire the signaler into the application service.
+- Align architecture, API, retry, database, and engineering documentation with terms delivery; advance VERSION and README to 0.12.0.
+
+### Limitations
+
+- Delivery errors cannot roll back committed acceptance. Retry AcceptTerms with the same application_id and exact term_id; if startup is missing, retry StartApplication with its original request_id first.
+- No outbox, autonomous delivery recovery, implicit startup, or automatic restart of closed workflows. Missing history or incompatible closure requires operational reconciliation.
+- The workflow waits indefinitely at the identity stage after terms. Identity signaling, Updates, business Activities, expiration, and account processing remain deferred; no protobuf or schema changes.
+- Existing deployed histories have not been verified by historical replay tests; verify compatibility before rolling out to existing executions. No workflow or data migration is performed.
+
+### Verification
+
+- Release documentation checked against the current working-tree changes. Tests were not rerun for this documentation update; runtime verification, CI, and human review remain outstanding.
+
 ## [0.11.0] - 2026-11-28
 
 Direct Temporal startup from StartApplication (PR 09).

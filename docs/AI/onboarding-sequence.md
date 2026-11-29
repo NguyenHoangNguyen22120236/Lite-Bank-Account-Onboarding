@@ -1,10 +1,12 @@
 # Onboarding sequences
 
 Future orchestration target corrected in PR 09 to direct SDK communication.
-Only startup is implemented in PR 09; Signals, Updates, Activities, and expiry
-remain staged. Signal, Update, internal read, and result message names are
-design names, not new protobuf declarations. Current workflow code only waits
-indefinitely. See architecture.md and retry-policy.md for ownership and recovery.
+Startup is implemented in PR 09; PR 10 adds TermsAccepted delivery and consumption.
+Identity signaling, Updates, Activities, and expiry remain staged. These internal
+messages are not new protobuf declarations. Current workflow code consumes terms,
+then waits indefinitely at identity submission. Diagrams show the full target;
+deadline/identity arrows and later processing are future work.
+See architecture.md and retry-policy.md for ownership and recovery.
 
 ## Creation and customer actions
 
@@ -44,7 +46,11 @@ sequenceDiagram
 
 StartApplication succeeds after Temporal accepts or confirms an existing running
 execution and Main BE refreshes persisted state. Startup never changes business
-status. Terms/identity Signal arrows describe future direct calls, not PR 09.
+status. Terms Signal delivery is implemented in PR 10; identity delivery is future PR 11.
+Exact nonterminal AcceptTerms replay repeats delivery without business writes;
+terminal replay skips it. Delivery errors preserve the commit and require retry
+or reconciliation as defined in retry-policy.md. accepted=true confirms delivery
+acceptance for nonterminal calls, not workflow processing.
 There is no durable delivery intent or automatic recovery process. Temporal
 acceptance is not workflow processing. External calls remain outside transactions.
 

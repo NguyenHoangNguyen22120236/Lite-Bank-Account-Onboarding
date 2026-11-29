@@ -28,7 +28,8 @@ func TestAcceptTermsValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx, repo := NewMockTransactor(t), NewMockAcceptTermsRepository(t)
-			err := NewAcceptTermsService(tx, repo).AcceptTerms(context.Background(), tc.id, tc.term)
+			signaler := NewMockTermsAcceptedSignaler(t)
+			err := NewAcceptTermsService(tx, repo, signaler).AcceptTerms(context.Background(), tc.id, tc.term)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
@@ -67,7 +68,11 @@ func TestAcceptTermsPersistence(t *testing.T) {
 				})).Return(nil).Once()
 				mock.InOrder(insert, advance)
 			}
-			err := NewAcceptTermsService(tx, repo).AcceptTerms(ctx, id.String(), " V1 ")
+			signaler := NewMockTermsAcceptedSignaler(t)
+			if cause == nil {
+				signaler.EXPECT().SignalTermsAccepted(ctx, id.String(), " V1 ").Return(nil).Once()
+			}
+			err := NewAcceptTermsService(tx, repo, signaler).AcceptTerms(ctx, id.String(), " V1 ")
 			require.ErrorIs(t, err, cause)
 			if cause == nil {
 				require.Equal(t, id, inserted.ApplicationID)
@@ -90,6 +95,11 @@ func TestAcceptTermsOrchestration(t *testing.T) {
 	}{
 		{"first acceptance", domain.ApplicationStatusPendingTermsAcceptance, nil, nil},
 		{"same term replay", domain.ApplicationStatusCompleted, []string{" V1 "}, nil},
+		{"rejected replay", domain.ApplicationStatusRejected, []string{" V1 "}, nil},
+		{"technical failure replay", domain.ApplicationStatusFailedTechnical, []string{" V1 "}, nil},
+		{"pending identity replay", domain.ApplicationStatusPendingIdentitySubmission, []string{" V1 "}, nil},
+		{"identity already submitted replay", domain.ApplicationStatusPendingIdentityVerification, []string{" V1 "}, nil},
+		{"legacy pending startup replay", domain.ApplicationStatusPendingWorkflowStart, []string{" V1 "}, nil},
 		{"different term", domain.ApplicationStatusPendingIdentitySubmission, []string{"other"}, domain.ErrConflictingTerms},
 		{"inconsistent initial acceptance", domain.ApplicationStatusPendingTermsAcceptance, []string{" V1 "}, domain.ErrInvalidTermsState},
 		{"missing acceptance after progression", domain.ApplicationStatusPendingIdentitySubmission, nil, domain.ErrInvalidTermsState},
@@ -119,7 +129,11 @@ func TestAcceptTermsOrchestration(t *testing.T) {
 				mock.InOrder(read, insert, advance)
 			}
 			// No write expectations for replay or rejection: any write fails the test.
-			err := NewAcceptTermsService(tx, repo).AcceptTerms(ctx, id.String(), " V1 ")
+			signaler := NewMockTermsAcceptedSignaler(t)
+			if tc.want == nil && !tc.status.Terminal() {
+				signaler.EXPECT().SignalTermsAccepted(ctx, id.String(), " V1 ").Return(nil).Once()
+			}
+			err := NewAcceptTermsService(tx, repo, signaler).AcceptTerms(ctx, id.String(), " V1 ")
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
@@ -166,8 +180,52 @@ func TestAcceptTermsTransactionFailures(t *testing.T) {
 				}
 				mock.InOrder(calls...)
 			}
-			err := NewAcceptTermsService(tx, repo).AcceptTerms(ctx, id.String(), "v1")
+			signaler := NewMockTermsAcceptedSignaler(t)
+			err := NewAcceptTermsService(tx, repo, signaler).AcceptTerms(ctx, id.String(), "v1")
 			require.ErrorIs(t, err, repository.ErrDatabase)
+		})
+	}
+}
+
+// The transaction mock marks success only after the callback has returned. This
+// distinguishes post-commit delivery from a call made inside the transaction.
+func TestAcceptTermsSignalFailureAndReplay(t *testing.T) {
+	for _, cause := range []error{ErrTermsSignalUnavailable, ErrTermsSignalReconciliation,
+		ErrTermsSignalDelivery, context.Canceled, context.DeadlineExceeded} {
+		t.Run(fmt.Sprint(cause), func(t *testing.T) {
+			ctx := context.Background()
+			txCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			id := uuid.New()
+			tx, repo := NewMockTransactor(t), NewMockAcceptTermsRepository(t)
+			signaler := NewMockTermsAcceptedSignaler(t)
+			commits := 0
+			tx.EXPECT().WithinTx(ctx, mock.Anything).RunAndReturn(func(_ context.Context, fn func(context.Context) error) error {
+				err := fn(txCtx)
+				require.NoError(t, err)
+				if err == nil {
+					commits++
+				}
+				return err
+			}).Twice()
+			firstLock := repo.EXPECT().GetByIDForUpdate(txCtx, id).Return(domain.Application{
+				ApplicationID: id, Status: domain.ApplicationStatusPendingTermsAcceptance,
+			}, nil).Once()
+			firstRead := repo.EXPECT().GetTermIDs(txCtx, id).Return(nil, nil).Once()
+			insert := repo.EXPECT().InsertTermsAcceptance(txCtx, mock.Anything).Return(nil).Once()
+			advance := repo.EXPECT().AdvanceAfterTerms(txCtx, mock.Anything).Return(nil).Once()
+			firstSignal := signaler.EXPECT().SignalTermsAccepted(ctx, id.String(), " V1 ").
+				Run(func(context.Context, string, string) { require.Equal(t, 1, commits) }).Return(cause).Once()
+			replayLock := repo.EXPECT().GetByIDForUpdate(txCtx, id).Return(domain.Application{
+				ApplicationID: id, Status: domain.ApplicationStatusPendingIdentitySubmission,
+			}, nil).Once()
+			replayRead := repo.EXPECT().GetTermIDs(txCtx, id).Return([]string{" V1 "}, nil).Once()
+			replaySignal := signaler.EXPECT().SignalTermsAccepted(ctx, id.String(), " V1 ").
+				Run(func(context.Context, string, string) { require.Equal(t, 2, commits) }).Return(nil).Once()
+			mock.InOrder(firstLock, firstRead, insert, advance, firstSignal, replayLock, replayRead, replaySignal)
+			svc := NewAcceptTermsService(tx, repo, signaler)
+			require.ErrorIs(t, svc.AcceptTerms(ctx, id.String(), " V1 "), cause)
+			require.NoError(t, svc.AcceptTerms(ctx, id.String(), " V1 "))
 		})
 	}
 }

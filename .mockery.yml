@@ -23,6 +23,12 @@ packages:
     interfaces:
       StartApplicationRepository:
       AcceptTermsRepository:
+      TermsAcceptedSignaler:
+        configs:
+          - dir: "{{.InterfaceDir}}"
+          - dir: internal/application/repository/postgres
+            filename: workflow_mocks_test.go
+            pkgname: postgres
       SubmitIdentityRepository:
       Transactor:
       WorkflowStarter:
@@ -31,3 +37,6 @@ packages:
           - dir: internal/application/repository/postgres
             filename: workflow_mocks_test.go
             pkgname: postgres
+  github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/workflow:
+    interfaces:
+      SignalClient:

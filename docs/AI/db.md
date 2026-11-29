@@ -207,24 +207,24 @@ PR 01 foreign keys explicitly use ON UPDATE NO ACTION and ON DELETE NO ACTION. A
 Architecture/sequence documents describe the PR 08 target ownership. Protobuf does
 not expose completed_at; the target persistence semantics are documented above.
 
-## PR 09 implementation boundary and future work
+## PR 10 implementation boundary and future work
 
 | Area | Current contract/schema/code | Target or unresolved dependency |
 |---|---|---|
 | Start | Create/GetByRequestID then WorkflowStarter after commit | Same-request retry; no autonomous recovery |
-| Terms | Transactional acceptance/status, no signaling | Future direct post-commit Signal; preserve one-distinct-term rule |
+| Terms | Transactional acceptance/status, direct post-commit TermsAccepted; exact nonterminal replay redelivers | Stable event derived from application/term; no delivery table or repository changes |
 | Identity | Commits pending verification without Temporal calls | PR 11 direct identity Signal; no startup ownership |
 | Startup reconciliation | Reads persisted state without business writes | Closed/inconsistent execution needs operational reconciliation |
-| Worker | Await(false); Activities/clients/review handler are placeholders, no Activities registered | Implement lifecycle with Signals, Updates, durable timers and Activities |
+| Worker | Durable terms consumption, then indefinite identity wait; no Activities registered | Identity Signal in PR 11; Updates, timers and Activities later |
 | Status | Proto, Go and migration share existing values; no EXPIRED | Later additive enum/migration; keep existing numeric values and legacy pending-start |
 | Technical failure | Prior documents treated it as recoverable with no completed_at | Target is terminal with completed_at; no ordinary resume |
 | Reviews | No migrated review table or request ledger; RPC unimplemented | Durable arbitration/audit and request replay; authenticated reviewer propagation |
 | Reads | GetApplication only exposes status/account number/rejection step and is unimplemented | New internal owned-data reads needed for identity, actions, timestamps |
 | Results | UpdateApplicationStatus only carries expected/new status and rejection step | Missing review audit, account association and processing result capabilities |
 | Accounts | CreateAccount accepts only application_id; service/repository/migrations absent | Resolve owned-data lookup and user/customer creation without cross-table access |
-| Delivery | Direct SDK calls; no delivery store or recovery process | Future Signal retry semantics must address the post-commit gap |
+| Delivery | Direct startup and terms calls; no delivery store or recovery process | Exact AcceptTerms retry repairs terms delivery; identity policy remains future work |
 | Ownership | Shared database; only three application tables migrated | Account/customer mapping and future cross-service FK behavior still require design |
-| Existing executions | Indefinite placeholder workflows and legacy pending-start rows | Explicit replay-compatible migration/reconciliation before new worker rollout |
+| Existing executions | PR 09 command-free placeholder histories; no data migration | Command-free terms adoption expected; no historical replay test coverage; deployed-history verification and reconciliation required |
 
 The API document previously used ReviewDecision, included nonexistent reviewer_id,
 and omitted ReviewApplicationResponse.status; PR 08 corrects these descriptions
