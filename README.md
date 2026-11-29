@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.12.0** — Direct post-commit TermsAccepted signaling with durable workflow consumption. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.12.1** — Temporal workflow determinism checks in CI and local tooling. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. Exact nonterminal replay redelivers without business writes; terminal replay skips signaling. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION without starting or signaling Temporal. Customer actions use PostgreSQL row locks and durable replay. The worker consumes the first valid terms signal, then waits durably at the identity stage. Identity signaling, Updates, business Activities, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -348,7 +348,24 @@ Shutdown removes the containers and network while preserving the `postgres_data`
 
 ## Development Tooling and Limitations
 
-The Makefile provides `proto`, `lint`, `fmt`, `vet`, `test`, `test-race`, `test-coverage`, `coverage-html`, `mocks`, `build`, and `ci` targets. With Make installed, `make run-app` and `make run-thirdparty` start the existing HTTP servers.
+The Makefile provides `proto`, `lint`, `fmt`, `vet`, `workflowcheck`, `test`, `test-race`, `test-coverage`, `coverage-html`, `mocks`, `build`, and `ci` targets. With Make installed, `make run-app` and `make run-thirdparty` start the existing HTTP servers.
+
+Install the same Temporal workflow checker version used by CI, then run it locally:
+
+```sh
+go install go.temporal.io/sdk/contrib/tools/workflowcheck@v0.6.0
+make workflowcheck
+```
+
+Ensure the Go binary installation directory (`GOBIN`, or `GOPATH/bin` when unset)
+is on `PATH`. Without Make, run `workflowcheck ./...`. The `make ci` target also
+includes this check. GitHub Actions explicitly installs v0.6.0 and runs the checker
+in a separate step after `go vet`.
+
+The JSON call that encodes the fixed-order terms event identity string slice has
+a narrow `//workflowcheck:ignore` suppression for a reviewed analyzer false positive.
+The event encoding and workflow behavior are unchanged. Static analysis supplements
+workflow tests; it does not prove historical replay compatibility.
 
 Tests use Testify assertions and Mockery-generated mocks for application service
 dependencies, PostgreSQL database interfaces, and pgx transaction/row interfaces.

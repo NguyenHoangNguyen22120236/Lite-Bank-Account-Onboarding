@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.12.1] - 2026-11-29
+
+Temporal workflow determinism checks in CI and local tooling.
+
+### Added
+
+- Explicitly install workflowcheck v0.6.0 in GitHub Actions and run workflowcheck ./... in a separate step after go vet.
+- Add a local make workflowcheck target using the installed executable and include it in make ci.
+
+### Changed
+
+- Document and narrowly suppress the analyzer false positive on deterministic JSON encoding of the fixed-order terms event identity string slice.
+- Document local checker installation and PATH requirements; advance VERSION and README to 0.12.1. Runtime behavior and event identity encoding are unchanged.
+
+### Verification
+
+- Check release documentation against the working-tree diff and validate whitespace with git diff --check.
+- Static analysis does not replace workflow tests or historical replay verification. Full CI and application tests were not run for this documentation update.
+
 ## [0.12.0] - 2026-11-29
 
 Direct post-commit TermsAccepted signaling (PR 10).

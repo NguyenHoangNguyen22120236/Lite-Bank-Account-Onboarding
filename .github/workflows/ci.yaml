@@ -57,6 +57,12 @@ jobs:
       - name: Static analysis
         run: go vet ./...
 
+      - name: Install workflowcheck
+        run: go install go.temporal.io/sdk/contrib/tools/workflowcheck@v0.6.0
+
+      - name: Check Temporal workflow determinism
+        run: workflowcheck ./...
+
       - name: Validate migration files
         run: go tool goose -env none -dir migrations validate
 

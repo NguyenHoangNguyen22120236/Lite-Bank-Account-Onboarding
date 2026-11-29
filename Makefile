@@ -1,5 +1,5 @@
 
-.PHONY: proto lint fmt vet test test-race test-coverage coverage-html build \
+.PHONY: proto lint fmt vet workflowcheck test test-race test-coverage coverage-html build \
         ci up down logs run-app run-account mocks \
         run-thirdparty run-worker migrate-up migrate-status migrate-down
 
@@ -15,6 +15,9 @@ fmt:
 
 vet:
 	go vet ./...
+
+workflowcheck:
+	workflowcheck ./...
 
 test:
 	go test ./...
@@ -42,7 +45,7 @@ mocks:
 build:
 	go build ./...
 
-ci: lint vet test-race build
+ci: lint vet workflowcheck test-race build
 
 # Set DATABASE_URL in the shell. These targets do not load .env.
 migrate-up migrate-status migrate-down: export GOOSE_DBSTRING = $(DATABASE_URL)
