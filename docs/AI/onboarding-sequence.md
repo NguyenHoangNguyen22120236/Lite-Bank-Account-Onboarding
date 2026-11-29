@@ -2,10 +2,10 @@
 
 Future orchestration target corrected in PR 09 to direct SDK communication.
 Startup is implemented in PR 09; PR 10 adds TermsAccepted delivery and consumption.
-Identity signaling, Updates, Activities, and expiry remain staged. These internal
-messages are not new protobuf declarations. Current workflow code consumes terms,
-then waits indefinitely at identity submission. Diagrams show the full target;
-deadline/identity arrows and later processing are future work.
+PR 11 adds IdentitySubmitted delivery and consumption. Updates, Activities, and
+expiry remain staged. These internal messages are not new protobuf declarations.
+Current workflow code consumes terms, then identity, then waits indefinitely.
+Diagrams show the full target; deadlines and later processing are future work.
 See architecture.md and retry-policy.md for ownership and recovery.
 
 ## Creation and customer actions
@@ -46,8 +46,8 @@ sequenceDiagram
 
 StartApplication succeeds after Temporal accepts or confirms an existing running
 execution and Main BE refreshes persisted state. Startup never changes business
-status. Terms Signal delivery is implemented in PR 10; identity delivery is future PR 11.
-Exact nonterminal AcceptTerms replay repeats delivery without business writes;
+status. Terms Signal delivery is implemented in PR 10; identity delivery in PR 11.
+Exact nonterminal AcceptTerms or SubmitIdentity replay repeats delivery without business writes;
 terminal replay skips it. Delivery errors preserve the commit and require retry
 or reconciliation as defined in retry-policy.md. accepted=true confirms delivery
 acceptance for nonterminal calls, not workflow processing.

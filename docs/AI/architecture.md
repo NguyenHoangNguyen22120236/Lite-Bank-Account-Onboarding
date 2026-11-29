@@ -7,11 +7,11 @@ Protobuf files remain authoritative. Future contracts and migrations need approv
 
 StartApplication persists pending terms and then ensures startup. AcceptTerms
 commits acceptance and sends TermsAccepted directly after commit in PR 10.
-SubmitIdentity commits identity and pending verification
-atomically, without calling Temporal. Until PR 11 introduces identity signaling,
-pending verification means ready for processing, not that a verification task has
-started. The worker durably consumes TermsAccepted, then waits at the identity
-stage. Identity Signals, Updates, business Activities, automatic delivery recovery,
+PR 11 commits identity and pending verification atomically, then sends
+IdentitySubmitted directly. Pending verification means ready for processing,
+not that a verification task has started. The worker durably consumes
+TermsAccepted followed by IdentitySubmitted, then waits indefinitely.
+Updates, business Activities, automatic delivery recovery,
 and expiry are absent. ReviewApplication,
 GetApplication, and UpdateApplicationStatus remain Unimplemented. Account is a
 placeholder; VerifyIdentity uses immutable synthetic fixtures.
@@ -57,7 +57,7 @@ depend on PostgreSQL drivers or Temporal SDK clients.
 
 StartApplicationService owns creation and startup through WorkflowStarter;
 AcceptTermsService owns terms acceptance and its TermsAcceptedSignaler port;
-SubmitIdentityService owns identity persistence and a future post-commit Signal.
+SubmitIdentityService owns identity persistence and its IdentitySubmittedSignaler port.
 ReviewApplicationService
 authenticates/authorizes and submits the Update; a review-recording use case
 persists the accepted decision. Status and expiration use cases validate domain
@@ -108,7 +108,8 @@ retry. Terminal database state blocks ordinary terminal replay.
 
 AcceptTerms commits acceptance and PENDING_IDENTITY_SUBMISSION. SubmitIdentity
 commits identity and PENDING_IDENTITY_VERIFICATION under the existing parent-row
-lock. PR 10 adds TermsAccepted after successful terms commit. Exact identity replay
+lock. PR 10 adds TermsAccepted after successful terms commit; PR 11 adds
+IdentitySubmitted after successful identity commit. Exact identity replay
 preserves current
 state, including legacy PENDING_WORKFLOW_START. The enum and unused conditional
 repository operation remain compatible; no legacy rows or executions are migrated.
@@ -119,7 +120,7 @@ nonterminal acceptance replay resends without business writes; terminal replay
 skips delivery. Failed/uncertain delivery never rolls back acceptance. Retry the
 same application_id/term_id; no eventual delivery or autonomous recovery is promised.
 Missing/closed targets require reconciliation, never SignalWithStart. Updates,
-identity signaling, Activities, and timers below remain future work.
+Activities, and timers below remain future work.
 
 The v1 payload is application_id, event_id, version=1, and term_id. The Signal
 name TermsAccepted supplies the type; (application_id, term_id) references the
@@ -135,7 +136,23 @@ Later duplicates remain buffered and cannot repeat the completed terms step. The
 worker performs no database writes, Activities, or network I/O. Buffered duplicates
 can accumulate during long waits; revisit their handling before adding workflow
 completion or Continue-As-New. Consuming them would not remove history events.
-Temporal buffers early Signals. Identity consumption is not implemented in PR 10.
+Temporal buffers early Signals. PR 11 obtains both channels at workflow entry,
+then consumes identity only after terms. Identity validation checks the matching
+application, version=1, and expected event ID. ReceiveAsync drops corrupt payloads
+without blocking cancellation inside a selector callback. After identity, the
+workflow waits indefinitely without scheduling Activities. Completed gates never
+repeat; later duplicates remain buffered.
+
+IdentitySubmitted carries only application_id, event_id, and version=1. The
+application_id is the unique reference to the immutable committed identity.
+Event ID is UUIDv5 in uuid.NameSpaceURL over JSON string array
+["lite-bank/onboarding/IdentitySubmitted/v1", application_id]. Freeze this encoding
+for v1; no identity fields, identity hashes, or timestamps enter the envelope.
+The existing Signaler and SignalClient share timeout and error classification
+for both actions. Exact nonterminal SubmitIdentity replay redelivers after its
+read-only transaction; terminal replay skips delivery. Errors never undo committed
+identity/status. Retry the same application_id and exact identity; if necessary,
+resolve startup and replay terms first. No autonomous delivery is guaranteed.
 
 Signal payloads carry application ID, event ID, event type/version, and committed
 record reference. Activities fetch authoritative data through Main BE APIs, which
@@ -196,14 +213,12 @@ failure; this supersedes the previous recoverable FAILED_TECHNICAL description.
 See db.md for the mismatch inventory. Still decide retry budgets, notification
 tracking, internal read/result contracts, authenticated reviewer propagation,
 review aggregate boundary, customer identity mapping, and user/customer ownership.
-PR 09 placeholder histories contain no workflow commands beyond task processing.
-PR 10 adds command-free channel consumption and Await, so direct adoption is
-expected to preserve command replay without a GetVersion branch that strands old
-runs. No reset/restart or data migration is performed. An idle old run needs a new
-Signal/task; replay AcceptTerms to deliver a previously committed acceptance.
-Historical replay has no automated test coverage in PR 10; compatibility has not
-been verified against deployed histories. Verify actual histories before
-rolling out to existing runs; reconcile missing history or legacy inconsistent data.
+PR 11 adds command-free identity consumption and Await, without GetVersion,
+workflow reset/restart, or data migration. Historical replay tests are outside
+this PR's scope; compatibility with deployed executions is not verified.
+If existing executions are retained, inspect/replay their actual histories before
+deployment. Idle runs need a new task/Signal; exact customer-action replay can
+redeliver committed facts. Reconcile missing history or inconsistent data.
 Retain duplicate-start policies for retained executions and use terminal
 application state to block terminal replay. Nonterminal history loss remains an
 operational reconciliation risk.

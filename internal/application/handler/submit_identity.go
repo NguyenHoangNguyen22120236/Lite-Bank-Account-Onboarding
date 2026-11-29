@@ -36,6 +36,12 @@ func (h *Handler) SubmitIdentity(ctx context.Context, req *connect.Request[onboa
 			return nil, connect.NewError(connect.CodeAlreadyExists, domain.ErrConflictingIdentity)
 		case errors.Is(err, domain.ErrInvalidIdentityState):
 			return nil, connect.NewError(connect.CodeFailedPrecondition, domain.ErrInvalidIdentityState)
+		case errors.Is(err, service.ErrIdentitySignalUnavailable):
+			return nil, connect.NewError(connect.CodeUnavailable, service.ErrIdentitySignalUnavailable)
+		case errors.Is(err, service.ErrIdentitySignalReconciliation):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, service.ErrIdentitySignalReconciliation)
+		case errors.Is(err, service.ErrIdentitySignalDelivery):
+			return nil, connect.NewError(connect.CodeInternal, service.ErrIdentitySignalDelivery)
 		case errors.Is(err, context.Canceled):
 			return nil, connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
 		case errors.Is(err, context.DeadlineExceeded):

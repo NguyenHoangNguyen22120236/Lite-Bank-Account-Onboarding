@@ -72,7 +72,7 @@ func TestIntegrationServiceTransactionsRollbackAssociatedRecords(t *testing.T) {
 		input := identityPayload()
 		identity := &domain.Identity{IDNumber: input.IdNumber, FullName: input.FullName, DateOfBirth: input.DateOfBirth,
 			IDExpiryDate: input.IdExpiryDate, PhoneNumber: input.PhoneNumber, Email: input.Email}
-		got, err := service.NewSubmitIdentityService(transactor, apps).SubmitIdentity(ctx, app.ApplicationID.String(), identity)
+		got, err := service.NewSubmitIdentityService(transactor, apps, NewMockIdentitySubmittedSignaler(t)).SubmitIdentity(ctx, app.ApplicationID.String(), identity)
 		require.ErrorIs(t, err, repository.ErrDatabase)
 		require.Equal(t, (domain.Application{}), got)
 		require.Nil(t, readIdentity(t, ctx, pool, app.ApplicationID), "identity survived failed status update")

@@ -3,8 +3,8 @@
 Protobuf files in api/proto/onboarding/v1 are authoritative. PR 09 corrects the
 PR 08 architecture to direct Main BE-to-Temporal SDK calls. StartApplication
 persists pending terms then ensures startup. PR 10 adds post-commit TermsAccepted;
-SubmitIdentity commits pending verification without starting or signaling Temporal.
-The workflow consumes terms then waits at identity submission. Review, GetApplication,
+PR 11 adds post-commit IdentitySubmitted without starting Temporal.
+The workflow consumes terms then identity and remains waiting. Review, GetApplication,
 UpdateApplicationStatus, sanctions screening, and account processing remain staged.
 
 Customer-action data/status commit through service-owned Transactor.WithinTx.
@@ -100,9 +100,10 @@ Temporal acceptance does not mean workflow processing has completed.
 **Purpose**: Validate and persist customer identity details for asynchronous account opening.
 
 PR 09 removes startup from SubmitIdentity. Identity and
-PENDING_IDENTITY_VERIFICATION commit atomically. Until PR 11 adds identity signaling,
-this means ready for verification, not that processing has started. Success reports
-persisted status. No Temporal startup, Signal, or background delivery occurs here.
+PENDING_IDENTITY_VERIFICATION commit atomically. PR 11 sends IdentitySubmitted
+after successful commit. This status means ready for verification, not that
+processing has started. Success reports persisted status. No startup or background
+delivery occurs here; nonterminal success confirms Signal acceptance, not processing.
 
 `application_id` must be a non-nil UUID and `identity` must be present. ID number
 must contain exactly 12 ASCII digits, full name must be nonblank, and phone must
@@ -120,6 +121,16 @@ returns the persisted current application status without business writes, even i
 expired. Structural validation still applies; current age/expiry checks apply only
 to first submissions. Changing any identity field, including expiry or email
 presence, conflicts. This API does not edit an already submitted identity.
+
+Exact nonterminal replay redelivers IdentitySubmitted after its read-only
+transaction commits; terminal replay skips Temporal. The caller context is capped
+at three seconds. Transient delivery failures return `Unavailable`; missing/closed
+targets return reconciliation `FailedPrecondition`; unknown failures return
+sanitized `Internal`. Cancellation/deadline codes are preserved. Delivery errors
+never undo committed identity/status. Retry with the same application_id and exact
+identity. If startup is missing, first retry StartApplication with its original
+request_id; replay AcceptTerms if its delivery is missing. Uncertain commit makes
+no intentional Signal call. No automatic recovery or closed-run restart occurs.
 
 Invalid input returns `InvalidArgument`; missing application returns `NotFound`;
 conflicting identity returns `AlreadyExists`. Invalid transitions, including an
@@ -455,6 +466,8 @@ Internal TermsAccepted/IdentitySubmitted messages carry application ID, stable
 event ID, type/version, and committed reference. They are distinct from public
 RPCs. PR 10 TermsAccepted carries application_id, event_id, version=1, and term_id;
 the Signal name supplies the type and the application/term pair is the committed
-reference. Event identity encoding is fixed in architecture.md. Identity payload,
-owned-data read, and result schemas remain future work. Notification outcome
+reference. PR 11 IdentitySubmitted carries application_id, event_id, and version=1;
+application_id references its single immutable identity without exposing PII.
+Event identity encoding is fixed in architecture.md. Owned-data read and result
+schemas remain future work. Notification outcome
 tracking and permanent review-request replay storage also require design.

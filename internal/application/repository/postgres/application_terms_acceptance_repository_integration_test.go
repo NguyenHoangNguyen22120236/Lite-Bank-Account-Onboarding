@@ -27,7 +27,7 @@ import (
 func acceptTermsRPC(ctx context.Context, pool *pgxpool.Pool, id, term string) *httptest.ResponseRecorder {
 	r := NewApplicationRepository(pool)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(pool), r, successfulTermsSignaler()), service.NewSubmitIdentityService(NewTransactor(pool), r)))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(pool), r, successfulTermsSignaler()), service.NewSubmitIdentityService(NewTransactor(pool), r, nil)))
 	body, err := protojson.Marshal(&onboardingv1.AcceptTermsRequest{ApplicationId: id, TermId: term})
 	if err != nil {
 		panic(err)

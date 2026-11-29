@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestSubmitIdentityValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx, repo := NewMockTransactor(t), NewMockSubmitIdentityRepository(t)
-			got, err := NewSubmitIdentityService(tx, repo).SubmitIdentity(context.Background(), tc.id, tc.identity)
+			got, err := NewSubmitIdentityService(tx, repo, NewMockIdentitySubmittedSignaler(t)).SubmitIdentity(context.Background(), tc.id, tc.identity)
 			require.ErrorIs(t, err, tc.want)
 			require.Empty(t, got)
 		})
@@ -67,7 +68,7 @@ func TestSubmitIdentityPersistence(t *testing.T) {
 			}
 			read := repo.EXPECT().GetIdentity(txCtx, id).Return(&stored, readErr).Once()
 			mock.InOrder(lock, read)
-			got, err := NewSubmitIdentityService(tx, repo).SubmitIdentity(ctx, id.String(), input)
+			got, err := NewSubmitIdentityService(tx, repo, NewMockIdentitySubmittedSignaler(t)).SubmitIdentity(ctx, id.String(), input)
 			require.ErrorIs(t, err, cause)
 			if cause == nil {
 				require.Equal(t, app, got)
@@ -90,9 +91,12 @@ func TestSubmitIdentityOrchestration(t *testing.T) {
 	input := serviceIdentity()
 	original := *input
 	tx, repo := NewMockTransactor(t), NewMockSubmitIdentityRepository(t)
+	signaler := NewMockIdentitySubmittedSignaler(t)
+	committed := false
 	firstTx := tx.EXPECT().WithinTx(ctx, mock.Anything).RunAndReturn(func(_ context.Context, fn func(context.Context) error) error {
 		err := fn(identityCtx)
 		require.NoError(t, err)
+		committed = true
 		return err
 	}).Once()
 	lock := repo.EXPECT().GetByIDForUpdate(identityCtx, id).Return(initial, nil).Once()
@@ -104,9 +108,12 @@ func TestSubmitIdentityOrchestration(t *testing.T) {
 		return reflect.DeepEqual(i, inserted)
 	})).Return(pending, nil).Once()
 	mock.InOrder(firstTx, lock, read, insert, advance)
+	signaler.EXPECT().SignalIdentitySubmitted(ctx, id.String()).Run(func(context.Context, string) {
+		require.True(t, committed, "delivery must occur after WithinTx returns successfully")
+	}).Return(nil).Once()
 
 	before := time.Now().UTC()
-	got, err := NewSubmitIdentityService(tx, repo).SubmitIdentity(ctx, id.String(), input)
+	got, err := NewSubmitIdentityService(tx, repo, signaler).SubmitIdentity(ctx, strings.ToUpper(id.String()), input)
 	require.NoError(t, err)
 	require.Equal(t, pending, got)
 	require.Equal(t, id, inserted.ApplicationID)
@@ -162,7 +169,7 @@ func TestSubmitIdentityDomainDecisions(t *testing.T) {
 			read := repo.EXPECT().GetIdentity(txCtx, id).Return(stored, nil).Once()
 			mock.InOrder(lock, read)
 			// Replays and rejections must not write or start a workflow.
-			got, err := NewSubmitIdentityService(tx, repo).SubmitIdentity(ctx, id.String(), input)
+			got, err := NewSubmitIdentityService(tx, repo, NewMockIdentitySubmittedSignaler(t)).SubmitIdentity(ctx, id.String(), input)
 			require.ErrorIs(t, err, tc.want)
 			if err == nil {
 				require.Equal(t, app, got)
@@ -214,9 +221,116 @@ func TestSubmitIdentityTransactionFailures(t *testing.T) {
 				}
 				mock.InOrder(calls...)
 			}
-			got, err := NewSubmitIdentityService(tx, repo).SubmitIdentity(ctx, id.String(), serviceIdentity())
+			got, err := NewSubmitIdentityService(tx, repo, NewMockIdentitySubmittedSignaler(t)).SubmitIdentity(ctx, id.String(), serviceIdentity())
 			require.ErrorIs(t, err, repository.ErrDatabase)
 			require.Empty(t, got)
+		})
+	}
+}
+
+func TestSubmitIdentityReplayDelivery(t *testing.T) {
+	for _, status := range []domain.ApplicationStatus{
+		domain.ApplicationStatusPendingIdentityVerification,
+		domain.ApplicationStatusPendingSanctionsScreening,
+		domain.ApplicationStatusPendingHumanReview,
+		domain.ApplicationStatusApproved,
+		domain.ApplicationStatusPendingAccountCreation,
+		domain.ApplicationStatusPendingWorkflowStart,
+		domain.ApplicationStatusCompleted,
+		domain.ApplicationStatusRejected,
+		domain.ApplicationStatusFailedTechnical,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := context.Background()
+			id := uuid.New()
+			app := domain.Application{ApplicationID: id, Status: status}
+			input := serviceIdentity()
+			input.IDExpiryDate = "2001-01-01" // Exact replay must not recheck current eligibility.
+			stored := *input
+			stored.ApplicationID = id
+			stored.CreatedAt = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+			original := stored
+			tx, repo := NewMockTransactor(t), NewMockSubmitIdentityRepository(t)
+			signaler := NewMockIdentitySubmittedSignaler(t)
+			committed := false
+			tx.EXPECT().WithinTx(ctx, mock.Anything).RunAndReturn(func(txCtx context.Context, fn func(context.Context) error) error {
+				err := fn(txCtx)
+				require.NoError(t, err)
+				committed = true
+				return nil
+			}).Once()
+			repo.EXPECT().GetByIDForUpdate(ctx, id).Return(app, nil).Once()
+			repo.EXPECT().GetIdentity(ctx, id).Return(&stored, nil).Once()
+			// No write expectations: replay must preserve all persisted business data.
+			if !status.Terminal() {
+				signaler.EXPECT().SignalIdentitySubmitted(ctx, id.String()).Run(func(context.Context, string) {
+					require.True(t, committed)
+				}).Return(nil).Once()
+			}
+			got, err := NewSubmitIdentityService(tx, repo, signaler).SubmitIdentity(ctx, id.String(), input)
+			require.NoError(t, err)
+			require.Equal(t, app, got)
+			require.Equal(t, original, stored)
+		})
+	}
+}
+
+func TestSubmitIdentitySignalFailureAndReplay(t *testing.T) {
+	for _, cause := range []error{ErrIdentitySignalUnavailable, ErrIdentitySignalReconciliation,
+		ErrIdentitySignalDelivery, context.Canceled, context.DeadlineExceeded, nil} {
+		name := fmt.Sprint(cause)
+		if cause == nil {
+			name = "missing signaler"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			id := uuid.New()
+			initial := domain.Application{ApplicationID: id, Status: domain.ApplicationStatusPendingIdentitySubmission}
+			pending := initial
+			pending.Status = domain.ApplicationStatusPendingIdentityVerification
+			input := serviceIdentity()
+			tx, repo := NewMockTransactor(t), NewMockSubmitIdentityRepository(t)
+			signaler := NewMockIdentitySubmittedSignaler(t)
+			commits := 0
+			tx.EXPECT().WithinTx(ctx, mock.Anything).RunAndReturn(func(txCtx context.Context, fn func(context.Context) error) error {
+				err := fn(txCtx)
+				require.NoError(t, err)
+				commits++
+				return nil
+			}).Twice()
+			var stored domain.Identity
+			firstLock := repo.EXPECT().GetByIDForUpdate(ctx, id).Return(initial, nil).Once()
+			firstRead := repo.EXPECT().GetIdentity(ctx, id).Return(nil, nil).Once()
+			insert := repo.EXPECT().InsertIdentity(ctx, mock.Anything).Run(func(_ context.Context, i domain.Identity) {
+				stored = i
+			}).Return(nil).Once()
+			advance := repo.EXPECT().AdvanceAfterIdentity(ctx, mock.Anything).Return(pending, nil).Once()
+			replayLock := repo.EXPECT().GetByIDForUpdate(ctx, id).Return(pending, nil).Once()
+			replayRead := repo.EXPECT().GetIdentity(ctx, id).RunAndReturn(func(context.Context, uuid.UUID) (*domain.Identity, error) {
+				return &stored, nil
+			}).Once()
+			mock.InOrder(firstLock, firstRead, insert, advance, replayLock, replayRead)
+			var firstSignaler IdentitySubmittedSignaler = signaler
+			want := cause
+			if cause == nil {
+				firstSignaler = nil
+				want = ErrIdentitySignalDelivery
+			} else {
+				signaler.EXPECT().SignalIdentitySubmitted(ctx, id.String()).Run(func(context.Context, string) {
+					require.Equal(t, 1, commits)
+				}).Return(cause).Once()
+			}
+			signaler.EXPECT().SignalIdentitySubmitted(ctx, id.String()).Run(func(context.Context, string) {
+				require.Equal(t, 2, commits)
+			}).Return(nil).Once()
+			got, err := NewSubmitIdentityService(tx, repo, firstSignaler).SubmitIdentity(ctx, id.String(), input)
+			require.ErrorIs(t, err, want)
+			require.Empty(t, got)
+			committedIdentity := stored
+			got, err = NewSubmitIdentityService(tx, repo, signaler).SubmitIdentity(ctx, id.String(), input)
+			require.NoError(t, err)
+			require.Equal(t, pending, got)
+			require.Equal(t, committedIdentity, stored)
 		})
 	}
 }

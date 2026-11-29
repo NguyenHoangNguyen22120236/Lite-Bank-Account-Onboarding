@@ -4,7 +4,7 @@ PR 09 uses direct Main BE-to-Temporal SDK communication. StartApplication persis
 first, then uses the caller context capped at three seconds to ensure startup.
 There is no application retry loop, outbox, dispatcher, delivery table, or
 background recovery. Retry failed or uncertain startup with the same request_id.
-PR 10 adds TermsAccepted delivery after commit. Identity Signals, Updates,
+PR 10 adds TermsAccepted delivery after commit; PR 11 adds IdentitySubmitted. Updates,
 Activities, and expiration below remain future work.
 
 ## Outcome rules
@@ -63,7 +63,7 @@ before retry. Terminal database state blocks ordinary terminal replay. A stale
 in-flight start cannot be atomic with a concurrent terminal write; PR 09 introduces
 no workflow business writer and later writers must account for this boundary.
 
-## PR 10 terms delivery
+## Customer-action delivery (PR 10 terms, PR 11 identity)
 
 After a successful WithinTx return, AcceptTerms calls TermsAcceptedSignaler.
 Exact nonterminal replay sends the same event without rewriting business data;
@@ -87,7 +87,18 @@ The Signal name supplies type; version=1 and deterministic event_id accompany
 application_id and term_id as a committed composite reference (see architecture.md).
 Early delivery is buffered. The terms wait returns after the first valid event;
 later duplicates remain buffered without repeating that step. The workflow waits
-for future identity signaling without processing business Activities.
+for IdentitySubmitted next, then remains waiting without processing business Activities.
+
+SubmitIdentity follows the same delivery policy using IdentitySubmittedSignaler
+after successful WithinTx. Exact nonterminal replay resends without business
+writes; terminal replay skips delivery. Validation/transaction/uncertain commit
+errors make no intentional Signal call. Delivery errors preserve committed
+identity and status. Retry the same application_id and exact identity, including
+optional email presence. A crash before delivery has no autonomous recovery.
+If needed, resolve startup and replay AcceptTerms before retrying identity.
+IdentitySubmitted uses application_id as the committed record reference and
+version=1 with a deterministic Event ID (see architecture.md); no PII is included.
+It shares the three-second caller-bound timeout and error classification above.
 
 Terminal suppression uses the locked snapshot. A subsequent terminal transition
 can race an already in-flight delivery; no network I/O is moved into a transaction

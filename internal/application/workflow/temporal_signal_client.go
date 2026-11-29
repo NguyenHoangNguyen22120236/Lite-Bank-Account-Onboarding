@@ -20,14 +20,26 @@ type Signaler struct {
 }
 
 var _ service.TermsAcceptedSignaler = (*Signaler)(nil)
+var _ service.IdentitySubmittedSignaler = (*Signaler)(nil)
 
 func NewSignaler(c SignalClient) *Signaler { return &Signaler{client: c} }
 
 func (s *Signaler) SignalTermsAccepted(ctx context.Context, applicationID, termID string) error {
+	return s.signal(ctx, applicationID, workflowdefinition.TermsAccepted,
+		workflowdefinition.NewTermsAcceptedSignal(applicationID, termID),
+		service.ErrTermsSignalUnavailable, service.ErrTermsSignalReconciliation, service.ErrTermsSignalDelivery)
+}
+
+func (s *Signaler) SignalIdentitySubmitted(ctx context.Context, applicationID string) error {
+	return s.signal(ctx, applicationID, workflowdefinition.IdentitySubmitted,
+		workflowdefinition.NewIdentitySubmittedSignal(applicationID),
+		service.ErrIdentitySignalUnavailable, service.ErrIdentitySignalReconciliation, service.ErrIdentitySignalDelivery)
+}
+
+func (s *Signaler) signal(ctx context.Context, applicationID, name string, event interface{}, unavailableError, reconciliationError, deliveryError error) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	event := workflowdefinition.NewTermsAcceptedSignal(applicationID, termID)
-	err := s.client.SignalWorkflow(ctx, applicationID, "", workflowdefinition.TermsAccepted, event)
+	err := s.client.SignalWorkflow(ctx, applicationID, "", name, event)
 	if err == nil {
 		return nil
 	}
@@ -50,10 +62,10 @@ func (s *Signaler) SignalTermsAccepted(ctx context.Context, applicationID, termI
 	case errors.As(err, &deadline):
 		return context.DeadlineExceeded
 	case errors.As(err, &notFound), errors.As(err, &precondition):
-		return service.ErrTermsSignalReconciliation
+		return reconciliationError
 	case errors.As(err, &unavailable), errors.As(err, &internal), errors.As(err, &exhausted):
-		return service.ErrTermsSignalUnavailable
+		return unavailableError
 	default:
-		return service.ErrTermsSignalDelivery
+		return deliveryError
 	}
 }

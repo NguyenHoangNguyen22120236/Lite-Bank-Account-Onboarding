@@ -33,7 +33,7 @@ func submitIdentityRPC(t *testing.T, ctx context.Context, db ApplicationDB, txDB
 	t.Helper()
 	r := NewApplicationRepository(db)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r)))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler())))
 	body, err := protojson.Marshal(&onboardingv1.SubmitIdentityRequest{ApplicationId: id, Identity: identity})
 	if err != nil {
 		panic(err)
@@ -44,6 +44,14 @@ func submitIdentityRPC(t *testing.T, ctx context.Context, db ApplicationDB, txDB
 	response := httptest.NewRecorder()
 	rpc.ServeHTTP(response, req)
 	return response
+}
+
+// Existing integration tests exercise PostgreSQL behavior; exact delivery
+// expectations belong to SubmitIdentityService's unit tests.
+func successfulIdentitySignaler() *MockIdentitySubmittedSignaler {
+	signaler := &MockIdentitySubmittedSignaler{}
+	signaler.On("SignalIdentitySubmitted", mock.Anything, mock.Anything).Return(nil)
+	return signaler
 }
 
 func assertIdentityRPC(t *testing.T, response *httptest.ResponseRecorder, id uuid.UUID, status domain.ApplicationStatus, code string) {

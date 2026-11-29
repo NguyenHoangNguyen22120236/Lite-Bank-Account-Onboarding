@@ -20,3 +20,9 @@ var (
 	ErrTermsSignalReconciliation = errors.New("terms signal target missing or closed; acceptance may be committed; workflow reconciliation required")
 	ErrTermsSignalDelivery       = errors.New("could not deliver terms signal; acceptance may be committed")
 )
+
+var (
+	ErrIdentitySignalUnavailable    = errors.New("identity signal unavailable; identity may be committed; retry SubmitIdentity with the same application_id and exact identity")
+	ErrIdentitySignalReconciliation = errors.New("identity signal target missing or closed; identity may be committed; workflow reconciliation required")
+	ErrIdentitySignalDelivery       = errors.New("could not deliver identity signal; identity may be committed")
+)

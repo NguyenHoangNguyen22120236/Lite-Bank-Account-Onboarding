@@ -11,6 +11,26 @@ import (
 const Name = "OnboardingWorkflow"
 
 const TermsAccepted = "TermsAccepted"
+const IdentitySubmitted = "IdentitySubmitted"
+
+// IdentitySubmittedSignal references the single immutable identity by application.
+// It carries no identity details, business status, or sensitive identity hash.
+type IdentitySubmittedSignal struct {
+	ApplicationID string `json:"application_id"`
+	EventID       string `json:"event_id"`
+	Version       int    `json:"version"`
+}
+
+func NewIdentitySubmittedSignal(applicationID string) IdentitySubmittedSignal {
+	// Freeze this deterministic JSON tuple and UUIDv5 namespace for v1.
+	// A fixed-order slice of strings always marshals successfully.
+	//workflowcheck:ignore
+	identity, _ := json.Marshal([]string{"lite-bank/onboarding/IdentitySubmitted/v1", applicationID})
+	return IdentitySubmittedSignal{
+		ApplicationID: applicationID, Version: 1,
+		EventID: uuid.NewSHA1(uuid.NameSpaceURL, identity).String(),
+	}
+}
 
 // TermsAcceptedSignal references the immutable committed acceptance by its
 // application/term key. It intentionally carries no business status or PII.
@@ -33,13 +53,39 @@ func NewTermsAcceptedSignal(applicationID, termID string) TermsAcceptedSignal {
 	}
 }
 
-// OnboardingWorkflow records terms, then durably waits at the identity stage.
-// Identity signaling and business Activities are intentionally staged for PR 11+.
+// OnboardingWorkflow records terms and identity, then waits for future business Activities.
 func OnboardingWorkflow(ctx temporalworkflow.Context, applicationID string) error {
+	temporalworkflow.GetSignalChannel(ctx, TermsAccepted)
+	temporalworkflow.GetSignalChannel(ctx, IdentitySubmitted)
 	if err := awaitTermsAccepted(ctx, applicationID); err != nil {
 		return err
 	}
+	if err := awaitIdentitySubmitted(ctx, applicationID); err != nil {
+		return err
+	}
 	return temporalworkflow.Await(ctx, func() bool { return false })
+}
+
+func awaitIdentitySubmitted(ctx temporalworkflow.Context, applicationID string) error {
+	signals := temporalworkflow.GetSignalChannel(ctx, IdentitySubmitted)
+	for {
+		var event IdentitySubmittedSignal
+		temporalworkflow.NewSelector(ctx).
+			AddReceive(signals, func(channel temporalworkflow.ReceiveChannel, _ bool) {
+				// ReceiveAsync lets the SDK drop corrupt payloads without blocking
+				// inside this callback and preventing cancellation selection.
+				channel.ReceiveAsync(&event)
+			}).
+			AddReceive(ctx.Done(), func(temporalworkflow.ReceiveChannel, bool) {}).
+			Select(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if event.ApplicationID == applicationID && event.Version == 1 &&
+			event.EventID == NewIdentitySubmittedSignal(applicationID).EventID {
+			return nil
+		}
+	}
 }
 
 func awaitTermsAccepted(ctx temporalworkflow.Context, applicationID string) error {
