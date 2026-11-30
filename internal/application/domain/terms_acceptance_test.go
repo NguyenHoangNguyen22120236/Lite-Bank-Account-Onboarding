@@ -16,6 +16,8 @@ func TestCheckTermsAcceptance(t *testing.T) {
 		want     error
 	}{
 		{"first acceptance", ApplicationStatusPendingTermsAcceptance, nil, false, nil},
+		{"unknown status", ApplicationStatus("UNKNOWN"), nil, false, ErrInvalidTermsState},
+		{"unknown status cannot replay", ApplicationStatus("UNKNOWN"), []string{"terms-v1"}, false, ErrInvalidTermsState},
 		{"replay", ApplicationStatusPendingIdentitySubmission, []string{"terms-v1"}, true, nil},
 		{"later replay", ApplicationStatusCompleted, []string{"terms-v1"}, true, nil},
 		{"different term", ApplicationStatusPendingIdentitySubmission, []string{"terms-v2"}, false, ErrConflictingTerms},

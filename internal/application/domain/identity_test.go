@@ -28,6 +28,7 @@ func TestIdentityStructure(t *testing.T) {
 		{"year zero", func(i *Identity) { i.DateOfBirth = "0000-01-01" }},
 		{"impossible expiry", func(i *Identity) { i.IDExpiryDate = "2032-04-31" }},
 		{"NUL name", func(i *Identity) { i.FullName += "\x00" }},
+		{"invalid UTF-8 name", func(i *Identity) { i.FullName = "Nguyen\xff" }},
 		{"NUL phone", func(i *Identity) { i.PhoneNumber += "\x00" }},
 		{"NUL email", func(i *Identity) { s := "x\x00"; i.Email = &s }},
 	} {
@@ -57,13 +58,19 @@ func TestIdentityCalendar(t *testing.T) {
 		{"expired", "2000-01-01", "2026-11-22", "2026-11-23", false},
 		{"leap before birthday", "2008-02-29", "2032-01-01", "2026-02-28", false},
 		{"leap birthday", "2008-02-29", "2032-01-01", "2026-03-01", true},
+		{"malformed birth date", "not-a-date", "2032-01-01", "2026-11-23", false},
+		{"malformed expiry date", "2000-01-01", "not-a-date", "2026-11-23", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			i := validIdentity()
 			i.DateOfBirth, i.IDExpiryDate = tc.birth, tc.expiry
 			now, _ := time.Parse("2006-01-02", tc.today)
 			err := ValidateIdentityDates(i, now)
-			require.Equal(t, tc.valid, err == nil)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, ErrInvalidIdentity)
+			}
 		})
 	}
 	// The local date is November 24, but the UTC date is November 23.
