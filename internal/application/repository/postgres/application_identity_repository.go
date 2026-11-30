@@ -12,13 +12,9 @@ import (
 )
 
 func (r *ApplicationRepository) GetIdentity(ctx context.Context, applicationID uuid.UUID) (*domain.Identity, error) {
-	tx, ok := transactionFromContext(ctx)
-	if !ok {
-		return nil, transactionRequired()
-	}
 	var stored domain.Identity
 	var birth, expiry time.Time
-	err := tx.QueryRow(ctx, `SELECT id_number, full_name, date_of_birth, id_expiry_date,
+	err := r.database(ctx).QueryRow(ctx, `SELECT id_number, full_name, date_of_birth, id_expiry_date,
 		phone_number, email, created_at FROM application_identities WHERE application_id=$1`, applicationID).
 		Scan(&stored.IDNumber, &stored.FullName, &birth, &expiry, &stored.PhoneNumber, &stored.Email, &stored.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {

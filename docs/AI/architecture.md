@@ -12,8 +12,9 @@ IdentitySubmitted directly. Pending verification means ready for processing,
 not that a verification task has started. The worker durably consumes
 TermsAccepted followed by IdentitySubmitted, then waits indefinitely.
 Updates, business Activities, automatic delivery recovery,
-and expiry are absent. ReviewApplication,
-GetApplication, and UpdateApplicationStatus remain Unimplemented. Account is a
+and expiry are absent. PR 13 implements restricted UpdateApplicationStatus and
+GetApplicationIdentity APIs; no workflow calls them yet. ReviewApplication and
+GetApplication remain Unimplemented. Account is a
 placeholder; VerifyIdentity uses immutable synthetic fixtures.
 
 ## Target ownership
@@ -46,7 +47,8 @@ Development remains local-first with Compose PostgreSQL and Temporal Dev Server.
 The later deployment target is Main BE/Third-party/Account on Cloud Run, workers
 on a Cloud Run Worker Pool, Cloud SQL, Temporal Cloud, and SendGrid. This does not
 authorize cloud changes. Internal APIs retain gRPC over HTTP/2 through ConnectRPC
-handlers; local VerifyIdentity uses h2c.
+handlers. Local Main BE supports HTTP/1 and unencrypted HTTP/2 (h2c) on port 8080;
+VerifyIdentity uses h2c on port 8081.
 
 ## Clean Architecture and transactions
 
@@ -155,10 +157,38 @@ identity/status. Retry the same application_id and exact identity; if necessary,
 resolve startup and replay terms first. No autonomous delivery is guaranteed.
 
 Signal payloads carry application ID, event ID, event type/version, and committed
-record reference. Activities fetch authoritative data through Main BE APIs, which
-do not yet exist. Avoid full identity in customer-action messages. Identity passed
+record reference. PR 13 GetApplicationIdentity reads the immutable identity through
+ApplicationRepository without a new transaction; existing transaction contexts
+remain honored. Other owned-data reads remain future work. Avoid full identity in
+customer-action messages. Identity passed
 to downstream Activities can still enter workflow history; access, retention, and
 payload protection require review before implementation.
+
+## PR 13 internal application APIs
+
+UpdateApplicationStatusService validates the generic transition edge before a
+service-owned transaction locks the application and asks the domain to apply it.
+The repository conditionally persists status, updated_at, completed_at, and
+rejected_at_step together. Exact current-target replay performs no UPDATE and
+preserves timestamps. Later progression, conflicting metadata, terminal writes,
+and inconsistent lifecycle metadata fail without repair. No transition ledger or
+historical request identity is stored.
+
+Allowed edges are verification to screening/rejection/technical failure, screening
+to approval/human review/technical failure, and approval to pending account creation.
+Identity rejection requires IDENTITY_VERIFICATION metadata. Technical failure is
+limited to verification and screening; callers must exhaust appropriate retries
+before requesting it. Human review outcomes and account completion require future
+dedicated atomic persistence and cannot use this generic API. REJECTED and
+FAILED_TECHNICAL set completed_at equal to updated_at. Other targets keep it NULL.
+See [API behavior](../../api/api-design/api-docs.md) for the matrix and error codes.
+
+GetApplicationIdentityService uses a consumer-owned GetIdentity interface implemented
+by the existing ApplicationRepository. It performs one query, returns NotFound
+when no identity exists, and does not revalidate age/expiry or change state.
+Handlers map values only. Existing Error/Logging Interceptors map failures and log
+identifiers and safe error classifications without identity payloads. Authentication
+and authorization are outside PR 13; the internal designation does not enforce access.
 
 ## Durable orchestration and human review
 

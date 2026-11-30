@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/interceptors"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,162 @@ func fixture() domain.Application {
 		ApplicationID: id, RequestID: uuid.New(),
 		Status:             domain.ApplicationStatusPendingTermsAcceptance,
 		TemporalWorkflowID: id.String(), CreatedAt: now, UpdatedAt: now.Add(time.Minute),
+	}
+}
+
+func TestIntegrationUpdateStatusLifecyclePersistence(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	r, tx := NewApplicationRepository(pool), NewTransactor(pool)
+	for _, target := range []domain.ApplicationStatus{domain.ApplicationStatusPendingSanctionsScreening, domain.ApplicationStatusRejected, domain.ApplicationStatusFailedTechnical} {
+		t.Run(string(target), func(t *testing.T) {
+			app := fixture()
+			app.Status = domain.ApplicationStatusPendingIdentityVerification
+			cleanupApplication(t, pool, app.ApplicationID)
+			require.NoError(t, r.Create(ctx, app))
+			expected := app.Status
+			app.Status, app.UpdatedAt = target, app.UpdatedAt.Add(time.Minute)
+			if target.Terminal() {
+				completed := app.UpdatedAt
+				app.CompletedAt = &completed
+			}
+			if target == domain.ApplicationStatusRejected {
+				step := domain.RejectedAtStepIdentityVerification
+				app.RejectedAtStep = &step
+			}
+			require.NoError(t, tx.WithinTx(ctx, func(txCtx context.Context) error {
+				_, err := r.GetByIDForUpdate(txCtx, app.ApplicationID)
+				if err != nil {
+					return err
+				}
+				got, err := r.UpdateStatus(txCtx, app, expected)
+				require.NoError(t, err)
+				assertApplication(t, got, app)
+				return err
+			}))
+			got, err := r.GetByID(ctx, app.ApplicationID)
+			require.NoError(t, err)
+			assertApplication(t, got, app)
+		})
+	}
+}
+
+func TestIntegrationUpdateStatusTransactionGuardAndRollback(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	r, tx := NewApplicationRepository(pool), NewTransactor(pool)
+	original := fixture()
+	original.Status = domain.ApplicationStatusPendingIdentityVerification
+	cleanupApplication(t, pool, original.ApplicationID)
+	require.NoError(t, r.Create(ctx, original))
+	proposed := original
+	proposed.Status, proposed.UpdatedAt = domain.ApplicationStatusPendingSanctionsScreening, original.UpdatedAt.Add(time.Minute)
+	_, err := r.UpdateStatus(ctx, proposed, original.Status)
+	require.ErrorIs(t, err, repository.ErrDatabase, "status writes require the service transaction")
+	require.ErrorIs(t, tx.WithinTx(ctx, func(txCtx context.Context) error {
+		_, err := r.GetByIDForUpdate(txCtx, original.ApplicationID)
+		if err != nil {
+			return err
+		}
+		_, err = r.UpdateStatus(txCtx, proposed, domain.ApplicationStatusApproved)
+		return err
+	}), repository.ErrDatabase, "zero-row conditional update is a persistence error")
+	rollback := fmt.Errorf("force rollback")
+	require.ErrorIs(t, tx.WithinTx(ctx, func(txCtx context.Context) error {
+		_, err := r.GetByIDForUpdate(txCtx, original.ApplicationID)
+		if err != nil {
+			return err
+		}
+		_, err = r.UpdateStatus(txCtx, proposed, original.Status)
+		if err != nil {
+			return err
+		}
+		return rollback
+	}), rollback)
+	got, err := r.GetByID(ctx, original.ApplicationID)
+	require.NoError(t, err)
+	assertApplication(t, got, original)
+}
+
+func TestIntegrationUpdateStatusLockingReplayAndStaleRequests(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	r, tx := NewApplicationRepository(pool), NewTransactor(pool)
+	for _, identical := range []bool{true, false} {
+		t.Run(fmt.Sprintf("identical=%t", identical), func(t *testing.T) {
+			original := fixture()
+			original.Status = domain.ApplicationStatusPendingIdentityVerification
+			cleanupApplication(t, pool, original.ApplicationID)
+			require.NoError(t, r.Create(ctx, original))
+			targets := []domain.ApplicationStatus{domain.ApplicationStatusPendingSanctionsScreening, domain.ApplicationStatusPendingSanctionsScreening}
+			if !identical {
+				targets[1] = domain.ApplicationStatusFailedTechnical
+			}
+			// Exercise real transaction contexts and row locks, without service/transport wiring.
+			attempt := func(target domain.ApplicationStatus, now time.Time) (domain.Application, error) {
+				var result domain.Application
+				err := tx.WithinTx(ctx, func(txCtx context.Context) error {
+					locked, err := r.GetByIDForUpdate(txCtx, original.ApplicationID)
+					if err != nil {
+						return err
+					}
+					next, replay, err := domain.ApplyStatusTransition(locked, original.Status, target, nil, now)
+					if err != nil {
+						return err
+					}
+					if replay {
+						result = locked
+						return nil
+					}
+					result, err = r.UpdateStatus(txCtx, next, original.Status)
+					return err
+				})
+				return result, err
+			}
+			var results [2]domain.Application
+			var failures [2]error
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range targets {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					<-start
+					results[i], failures[i] = attempt(targets[i], original.UpdatedAt.Add(time.Duration(i+1)*time.Minute))
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+			stored, err := r.GetByID(ctx, original.ApplicationID)
+			require.NoError(t, err)
+			successes := 0
+			for i, err := range failures {
+				if err == nil {
+					successes++
+					assertApplication(t, results[i], stored)
+				} else {
+					require.ErrorIs(t, err, domain.ErrInvalidStatusTransition)
+				}
+			}
+			if identical {
+				require.Equal(t, 2, successes)
+				// Progress once, then retry the old edge: it must never overwrite the newer state.
+				progressed := stored
+				progressed.Status, progressed.UpdatedAt = domain.ApplicationStatusApproved, stored.UpdatedAt.Add(time.Hour)
+				require.NoError(t, tx.WithinTx(ctx, func(txCtx context.Context) error {
+					_, err := r.GetByIDForUpdate(txCtx, stored.ApplicationID)
+					if err != nil {
+						return err
+					}
+					_, err = r.UpdateStatus(txCtx, progressed, stored.Status)
+					return err
+				}))
+				_, err = attempt(targets[0], progressed.UpdatedAt.Add(time.Hour))
+				require.ErrorIs(t, err, domain.ErrInvalidStatusTransition)
+				got, err := r.GetByID(ctx, original.ApplicationID)
+				require.NoError(t, err)
+				assertApplication(t, got, progressed)
+			} else {
+				require.Equal(t, 1, successes)
+			}
+		})
 	}
 }
 
@@ -194,7 +351,7 @@ func TestIntegrationStartApplication(t *testing.T) {
 		starter := NewMockWorkflowStarter(t)
 		starter.EXPECT().EnsureStarted(mock.Anything, mock.Anything, mock.Anything).Return(service.WorkflowStartEstablished, nil).Maybe()
 		_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-			service.NewStartApplicationService(r, starter), service.NewAcceptTermsService(NewTransactor(pool), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(pool), r, nil)), connect.WithInterceptors(interceptors.ErrorInterceptor()))
+			service.NewStartApplicationService(r, starter), service.NewAcceptTermsService(NewTransactor(pool), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(pool), r, nil), service.NewUpdateApplicationStatusService(NewTransactor(pool), r), service.NewGetApplicationIdentityService(r)), connect.WithInterceptors(interceptors.ErrorInterceptor()))
 		body, err := protojson.Marshal(&onboardingv1.StartApplicationRequest{RequestId: input})
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, onboardingv1connect.ApplicationServiceStartApplicationProcedure, bytes.NewReader(body)).WithContext(ctx)

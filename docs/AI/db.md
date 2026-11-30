@@ -29,7 +29,7 @@ Goose manages the transactional Up and Down migration. Application code supplies
 | temporal_workflow_id | varchar | Unique; assigned at application creation as the string form of application_id and reused for Temporal start retries. |
 | created_at | timestamptz | Creation time. |
 | updated_at | timestamptz | Last update time. |
-| completed_at | timestamptz | Nullable while processing. PR 08 target populates it for COMPLETED, REJECTED, terminal FAILED_TECHNICAL, and proposed EXPIRED. Existing code does not implement these lifecycle writes. |
+| completed_at | timestamptz | PR 13 sets it equal to updated_at for generic REJECTED and FAILED_TECHNICAL transitions. NULL for nonterminal targets. COMPLETED and proposed EXPIRED persistence remain future work. |
 | rejected_at_step | enum | Nullable; follows RejectedAtStep in application.proto. |
 
 ApplicationStatus values (APPLICATION_STATUS_ prefix): UNSPECIFIED, PENDING_TERMS_ACCEPTANCE, PENDING_IDENTITY_SUBMISSION, PENDING_IDENTITY_VERIFICATION, PENDING_SANCTIONS_SCREENING, PENDING_HUMAN_REVIEW, APPROVED, REJECTED, COMPLETED, PENDING_WORKFLOW_START, PENDING_ACCOUNT_CREATION, FAILED_TECHNICAL.
@@ -208,7 +208,7 @@ PR 01 foreign keys explicitly use ON UPDATE NO ACTION and ON DELETE NO ACTION. A
 Architecture/sequence documents describe the PR 08 target ownership. Protobuf does
 not expose completed_at; the target persistence semantics are documented above.
 
-## PR 11 implementation boundary and future work
+## PR 13 implementation boundary and future work
 
 | Area | Current contract/schema/code | Target or unresolved dependency |
 |---|---|---|
@@ -218,10 +218,10 @@ not expose completed_at; the target persistence semantics are documented above.
 | Startup reconciliation | Reads persisted state without business writes | Closed/inconsistent execution needs operational reconciliation |
 | Worker | Durable terms then identity consumption, then indefinite wait; no Activities registered | Updates, timers and Activities later |
 | Status | Proto, Go and migration share existing values; no EXPIRED | Later additive enum/migration; keep existing numeric values and legacy pending-start |
-| Technical failure | Prior documents treated it as recoverable with no completed_at | Target is terminal with completed_at; no ordinary resume |
+| Technical failure | PR 13 allows terminal failure with completed_at from verification/screening only | Other stages require dedicated reconciliation; no ordinary resume |
 | Reviews | No migrated review table or request ledger; RPC unimplemented | Durable arbitration/audit and request replay; authenticated reviewer propagation |
-| Reads | GetApplication only exposes status/account number/rejection step and is unimplemented | New internal owned-data reads needed for identity, actions, timestamps |
-| Results | UpdateApplicationStatus only carries expected/new status and rejection step | Missing review audit, account association and processing result capabilities |
+| Reads | GetApplicationIdentity reuses the existing identity query through pool or transaction; no schema change. Public GetApplication remains unimplemented | Action/timestamp reads remain future work |
+| Results | Restricted UpdateApplicationStatus atomically persists lifecycle fields under parent lock; exact current-target replay performs no UPDATE | Review audit, account association, detailed processing results, and historical transition identity remain absent |
 | Accounts | CreateAccount accepts only application_id; service/repository/migrations absent | Resolve owned-data lookup and user/customer creation without cross-table access |
 | Delivery | Direct startup, terms and identity calls; no delivery store or recovery process | Exact action replay redelivers; missing/closed targets require reconciliation |
 | Ownership | Shared database; only three application tables migrated | Account/customer mapping and future cross-service FK behavior still require design |

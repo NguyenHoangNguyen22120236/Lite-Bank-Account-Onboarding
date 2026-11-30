@@ -127,6 +127,14 @@ message UpdateApplicationStatusResponse {
 // ----------------------
 // ApplicationService
 // ----------------------
+message GetApplicationIdentityRequest {
+  string application_id = 1;
+}
+
+message GetApplicationIdentityResponse {
+  IdentityInfo identity = 1;
+}
+
 service ApplicationService {
   rpc StartApplication(StartApplicationRequest) returns (StartApplicationResponse);
 
@@ -139,4 +147,7 @@ service ApplicationService {
   rpc GetApplication(GetApplicationRequest) returns (GetApplicationResponse);
 
   rpc UpdateApplicationStatus(UpdateApplicationStatusRequest) returns (UpdateApplicationStatusResponse);
+
+  // Internal owned-data read for future Activities. Does not advance application state.
+  rpc GetApplicationIdentity(GetApplicationIdentityRequest) returns (GetApplicationIdentityResponse);
 }

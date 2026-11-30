@@ -6,6 +6,16 @@ IdentitySubmitted. Both waits are durable; the workflow keeps waiting after
 identity. Updates, Activities, and timers remain staged. Status labels omit
 APPLICATION_STATUS_. EXPIRED requires a future additive contract/schema change.
 
+PR 13 implements internal status persistence and identity lookup, not orchestration.
+The generic status API permits only verification to screening/rejection/technical
+failure, screening to approval/human review/technical failure, and approval to
+pending account creation. Rejection must name IDENTITY_VERIFICATION. Customer-action
+transitions, human review outcomes, completion, and legacy startup transitions
+remain owned by their dedicated use cases. Technical failure after approval or
+during review/account creation is blocked pending the required reconciliation design.
+Exact current-target replay preserves timestamps; stale requests fail without writes.
+The diagrams below continue to show the complete future lifecycle.
+
 ```mermaid
 flowchart TD
     Start[Customer starts application] --> Persist[Main BE commits application pending terms]

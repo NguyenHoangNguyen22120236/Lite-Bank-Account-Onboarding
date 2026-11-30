@@ -35,9 +35,9 @@ func failureDetails(operation, applicationID string, err error) (slog.Level, []a
 		level, kind = slog.LevelDebug, "not_found"
 	case errors.Is(err, domain.ErrConflictingIdentity), errors.Is(err, domain.ErrConflictingTerms):
 		level, kind = slog.LevelDebug, "conflict"
-	case errors.Is(err, domain.ErrInvalidIdentityState), errors.Is(err, domain.ErrInvalidTermsState):
+	case errors.Is(err, domain.ErrInvalidIdentityState), errors.Is(err, domain.ErrInvalidTermsState), errors.Is(err, domain.ErrInvalidStatusTransition):
 		level, kind = slog.LevelDebug, "invalid_state"
-	case errors.Is(err, service.ErrInvalidRequestID), errors.Is(err, service.ErrInvalidApplicationID), errors.Is(err, service.ErrInvalidTermID), errors.Is(err, domain.ErrInvalidIdentity):
+	case errors.Is(err, service.ErrInvalidRequestID), errors.Is(err, service.ErrInvalidApplicationID), errors.Is(err, service.ErrInvalidTermID), errors.Is(err, domain.ErrInvalidIdentity), errors.Is(err, domain.ErrInvalidStatusUpdate):
 		level, kind = slog.LevelDebug, "invalid_input"
 	}
 	attrs := []any{"operation", operation, "error", err, "error_kind", kind}

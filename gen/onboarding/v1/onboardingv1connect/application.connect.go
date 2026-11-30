@@ -51,6 +51,9 @@ const (
 	// ApplicationServiceUpdateApplicationStatusProcedure is the fully-qualified name of the
 	// ApplicationService's UpdateApplicationStatus RPC.
 	ApplicationServiceUpdateApplicationStatusProcedure = "/onboarding.v1.ApplicationService/UpdateApplicationStatus"
+	// ApplicationServiceGetApplicationIdentityProcedure is the fully-qualified name of the
+	// ApplicationService's GetApplicationIdentity RPC.
+	ApplicationServiceGetApplicationIdentityProcedure = "/onboarding.v1.ApplicationService/GetApplicationIdentity"
 )
 
 // ApplicationServiceClient is a client for the onboarding.v1.ApplicationService service.
@@ -61,6 +64,8 @@ type ApplicationServiceClient interface {
 	ReviewApplication(context.Context, *connect.Request[v1.ReviewApplicationRequest]) (*connect.Response[v1.ReviewApplicationResponse], error)
 	GetApplication(context.Context, *connect.Request[v1.GetApplicationRequest]) (*connect.Response[v1.GetApplicationResponse], error)
 	UpdateApplicationStatus(context.Context, *connect.Request[v1.UpdateApplicationStatusRequest]) (*connect.Response[v1.UpdateApplicationStatusResponse], error)
+	// Internal owned-data read for future Activities. Does not advance application state.
+	GetApplicationIdentity(context.Context, *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error)
 }
 
 // NewApplicationServiceClient constructs a client for the onboarding.v1.ApplicationService service.
@@ -110,6 +115,12 @@ func NewApplicationServiceClient(httpClient connect.HTTPClient, baseURL string, 
 			connect.WithSchema(applicationServiceMethods.ByName("UpdateApplicationStatus")),
 			connect.WithClientOptions(opts...),
 		),
+		getApplicationIdentity: connect.NewClient[v1.GetApplicationIdentityRequest, v1.GetApplicationIdentityResponse](
+			httpClient,
+			baseURL+ApplicationServiceGetApplicationIdentityProcedure,
+			connect.WithSchema(applicationServiceMethods.ByName("GetApplicationIdentity")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -121,6 +132,7 @@ type applicationServiceClient struct {
 	reviewApplication       *connect.Client[v1.ReviewApplicationRequest, v1.ReviewApplicationResponse]
 	getApplication          *connect.Client[v1.GetApplicationRequest, v1.GetApplicationResponse]
 	updateApplicationStatus *connect.Client[v1.UpdateApplicationStatusRequest, v1.UpdateApplicationStatusResponse]
+	getApplicationIdentity  *connect.Client[v1.GetApplicationIdentityRequest, v1.GetApplicationIdentityResponse]
 }
 
 // StartApplication calls onboarding.v1.ApplicationService.StartApplication.
@@ -153,6 +165,11 @@ func (c *applicationServiceClient) UpdateApplicationStatus(ctx context.Context, 
 	return c.updateApplicationStatus.CallUnary(ctx, req)
 }
 
+// GetApplicationIdentity calls onboarding.v1.ApplicationService.GetApplicationIdentity.
+func (c *applicationServiceClient) GetApplicationIdentity(ctx context.Context, req *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error) {
+	return c.getApplicationIdentity.CallUnary(ctx, req)
+}
+
 // ApplicationServiceHandler is an implementation of the onboarding.v1.ApplicationService service.
 type ApplicationServiceHandler interface {
 	StartApplication(context.Context, *connect.Request[v1.StartApplicationRequest]) (*connect.Response[v1.StartApplicationResponse], error)
@@ -161,6 +178,8 @@ type ApplicationServiceHandler interface {
 	ReviewApplication(context.Context, *connect.Request[v1.ReviewApplicationRequest]) (*connect.Response[v1.ReviewApplicationResponse], error)
 	GetApplication(context.Context, *connect.Request[v1.GetApplicationRequest]) (*connect.Response[v1.GetApplicationResponse], error)
 	UpdateApplicationStatus(context.Context, *connect.Request[v1.UpdateApplicationStatusRequest]) (*connect.Response[v1.UpdateApplicationStatusResponse], error)
+	// Internal owned-data read for future Activities. Does not advance application state.
+	GetApplicationIdentity(context.Context, *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error)
 }
 
 // NewApplicationServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -206,6 +225,12 @@ func NewApplicationServiceHandler(svc ApplicationServiceHandler, opts ...connect
 		connect.WithSchema(applicationServiceMethods.ByName("UpdateApplicationStatus")),
 		connect.WithHandlerOptions(opts...),
 	)
+	applicationServiceGetApplicationIdentityHandler := connect.NewUnaryHandler(
+		ApplicationServiceGetApplicationIdentityProcedure,
+		svc.GetApplicationIdentity,
+		connect.WithSchema(applicationServiceMethods.ByName("GetApplicationIdentity")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/onboarding.v1.ApplicationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ApplicationServiceStartApplicationProcedure:
@@ -220,6 +245,8 @@ func NewApplicationServiceHandler(svc ApplicationServiceHandler, opts ...connect
 			applicationServiceGetApplicationHandler.ServeHTTP(w, r)
 		case ApplicationServiceUpdateApplicationStatusProcedure:
 			applicationServiceUpdateApplicationStatusHandler.ServeHTTP(w, r)
+		case ApplicationServiceGetApplicationIdentityProcedure:
+			applicationServiceGetApplicationIdentityHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -251,4 +278,8 @@ func (UnimplementedApplicationServiceHandler) GetApplication(context.Context, *c
 
 func (UnimplementedApplicationServiceHandler) UpdateApplicationStatus(context.Context, *connect.Request[v1.UpdateApplicationStatusRequest]) (*connect.Response[v1.UpdateApplicationStatusResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("onboarding.v1.ApplicationService.UpdateApplicationStatus is not implemented"))
+}
+
+func (UnimplementedApplicationServiceHandler) GetApplicationIdentity(context.Context, *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("onboarding.v1.ApplicationService.GetApplicationIdentity is not implemented"))
 }

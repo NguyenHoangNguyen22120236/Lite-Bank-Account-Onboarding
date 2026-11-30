@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.14.1** — Centralized application RPC error mapping and request logging interceptors. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.15.0** — Internal application status updates and persisted identity lookup (PR 13). See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity and remains durably waiting. Updates, business Activities, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -56,7 +56,8 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 
 ## Application Module Organization
 
-StartApplicationService, AcceptTermsService, and SubmitIdentityService each own
+StartApplicationService, AcceptTermsService, SubmitIdentityService,
+UpdateApplicationStatusService, and GetApplicationIdentityService each own
 one use case and define only the repository methods they consume. One ConnectRPC
 Handler implements the application service; each implemented RPC and its narrow
 service interface live in a separate use-case file.
@@ -73,6 +74,15 @@ and terms records. SQL remains organized in application_repository.go,
 application_identity_repository.go, and application_terms_acceptance_repository.go.
 All methods share the existing PostgreSQL pool.
 
+UpdateApplicationStatus uses a service-owned transaction and GetByIDForUpdate to
+serialize status decisions. Domain rules restrict transitions; one conditional
+UPDATE persists status, updated_at, completed_at, and rejected_at_step together.
+Matching current-target replays perform no UPDATE and preserve timestamps. Stale
+or conflicting requests fail without overwriting newer states. GetApplicationIdentity
+reuses the existing GetIdentity query without opening a transaction. The repository's
+database(ctx) helper selects the caller's transaction when present and the pool
+otherwise, preserving SubmitIdentity's existing transaction behavior.
+
 AcceptTerms and SubmitIdentity coordinate domain decisions and writes through the
 database-independent `Transactor.WithinTx(ctx, fn)` interface. The PostgreSQL
 transactor binds one transaction to the callback context and manages begin,
@@ -88,6 +98,14 @@ Implemented application APIs:
 - **StartApplication:** persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup with application_id as workflow ID. Same-request retries reuse persisted data and retained running executions. Terminal business states skip Temporal. Startup never advances status; closed or inconsistent executions require reconciliation.
 - **AcceptTerms:** validates the application UUID and nonblank, NUL-free term ID, preserves the exact term, and atomically records acceptance and PENDING_IDENTITY_SUBMISSION. Sends TermsAccepted after commit; exact nonterminal replay redelivers without business writes, and terminal replay succeeds without signaling. Different terms conflict. Transient delivery failures return Unavailable; missing or closed targets require reconciliation through FailedPrecondition. Errors after commit do not imply rollback. No Temporal startup is performed.
 - **SubmitIdentity:** validates identity and atomically saves it with PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Exact nonterminal replay redelivers without business writes and returns persisted current status; terminal replay skips delivery, and changed identity conflicts. Legacy PENDING_WORKFLOW_START remains supported for replay. Delivery errors preserve committed identity/status and follow the same error mapping as terms delivery. No Temporal startup occurs; pending verification means ready for processing, not that verification has started.
+- **UpdateApplicationStatus (internal):** validates application UUID, status values, and rejection metadata. Permits verification to screening/rejection/technical failure, screening to approval/human review/technical failure, and approval to pending account creation. Identity rejection requires IDENTITY_VERIFICATION metadata. REJECTED and FAILED_TECHNICAL set completed_at equal to updated_at. Human review outcomes, account completion, customer-action transitions, legacy startup transitions, and terminal-state changes are blocked. Replay succeeds only while the persisted target and rejection metadata match; later progression returns FailedPrecondition. No transition ledger or historical replay guarantee is provided.
+- **GetApplicationIdentity (internal):** retrieves the immutable persisted IdentityInfo by application UUID through one existing repository query. Preserves stored values and optional email presence without rechecking current age or expiry. Missing identity returns NotFound, including applications awaiting submission. Reads do not change application state or timestamps; identity payloads are not logged.
+
+Main BE supports HTTP/1 and unencrypted HTTP/2 (h2c) on port `8080`. Internal
+gRPC clients use `connect.WithGRPC()` with an HTTP/2 transport. Authentication and
+authorization remain out of scope. These internal APIs do not add Activities or
+advance the current waiting workflow automatically. ReviewApplication and public
+GetApplication remain unimplemented.
 
 PR 07 implements **ThirdPartyService.VerifyIdentity** over gRPC/HTTP/2 on port `8081` using a
 replaceable mock provider with seven synthetic records. For example, `000000000001`, `Mock Citizen`,
@@ -231,6 +249,14 @@ Alternatively, put `TEST_DATABASE_URL` in the repository root `.env`; PostgreSQL
 
 Integration coverage includes nullable completion/rejection fields and enum round-trips through both lookup methods, duplicate request IDs without overwriting existing data, and concurrent inserts for one request ID. ConnectRPC-to-PostgreSQL tests cover StartApplication creation/replay, AcceptTerms persistence/replay, and SubmitIdentity persistence/replay, optional email presence, conflicts, invalid states, concurrent identical/conflicting submissions, and error mappings. Domain tests cover terms decisions and identity validation, calendar boundaries, equality, and state transitions; service tests cover validation, orchestration order, replay decisions, transaction failures, and workflow startup after successful commit. Transactor tests cover lifecycle errors, panic rollback, cancellation-safe cleanup, required transaction contexts, and concurrent context isolation. Integration tests verify that identity and terms inserts roll back when application status updates fail. Tests clean up identity and acceptance rows before their parent applications. PR 10/11 service tests cover commit-before-signal, failed-transaction suppression, nonterminal redelivery, terminal suppression, and delivery failure followed by replay for both customer actions. Signal-adapter tests cover payload identity, deadlines, cancellation, and sanitized errors. Temporal SDK tests cover early/delayed and reordered delivery, invalid events, duplicates, cancellation at all three waiting stages, and cancellation after a malformed identity payload. PostgreSQL tests mock signal delivery; they do not verify live end-to-end Temporal signaling.
 
+PR 13 adds domain tests for the allowed/blocked status matrix, rejection metadata,
+terminal invariants, stale requests, lifecycle timestamps, and exact replay. Service
+unit tests use generated Mockery ports for orchestration, transaction/error handling,
+and identity lookup. PostgreSQL integration tests cover lifecycle-field persistence,
+conditional-write guards, rollback, concurrent identical/competing updates, stale
+request preservation, and identity reads through both pool and transaction contexts.
+No new handler or interceptor tests are included.
+
 ### Verify infrastructure
 
 ```sh
@@ -303,7 +329,8 @@ The workflow supports cancellation at each waiting stage and remains waiting aft
 identity. Updates, business Activities, and expiration timers remain deferred.
 Historical replay tests are outside PR 11 scope. Compatibility has not
 been verified against deployed histories; verify it before rolling out to existing
-executions. No workflow/data migration, protobuf, or schema changes are made.
+executions. PR 13 adds the identity-read protobuf contract and restricted status API;
+it makes no workflow or database migration changes.
 
 Install dependencies:
 
@@ -414,7 +441,8 @@ With Mockery installed separately and available on `PATH`, run `make mocks`
 test mocks. Configuration lives in `.mockery.yml`; generated mocks are committed
 as `mocks_test.go`, `pgx_mocks_test.go`, and `workflow_mocks_test.go` and should not be edited manually.
 Use-case implementations are named `start_application_service.go`,
-`accept_terms_service.go`, and `submit_identity_service.go`; the Main BE Temporal
+`accept_terms_service.go`, `submit_identity_service.go`,
+`update_application_status_service.go`, and `get_application_identity_service.go`; the Main BE Temporal
 startup adapter is `internal/application/workflow/temporal_starter_client.go`, and
 the terms signal adapter is `internal/application/workflow/temporal_signal_client.go`.
 
@@ -431,10 +459,17 @@ stale paths in the report. The coverage profile is gitignored. The configured
 package list excludes handlers and Temporal adapters/workflows, so this is not
 a whole-repository coverage report.
 
-All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow that consumes terms then identity and remains waiting. Application implements StartApplication, AcceptTerms, and SubmitIdentity with PostgreSQL persistence; its remaining RPCs return Unimplemented. Third-party implements VerifyIdentity using an injected mock provider; ScreenSanctions returns Unimplemented. PR 09 startup, PR 10 terms signaling, and PR 11 identity signaling are implemented; business Activities remain deferred.
+All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow that consumes terms then identity and remains waiting. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, and GetApplicationIdentity with PostgreSQL persistence; ReviewApplication and GetApplication return Unimplemented. Third-party implements VerifyIdentity using an injected mock provider; ScreenSanctions returns Unimplemented. PR 09 startup, PR 10 terms signaling, PR 11 identity signaling, and PR 13 internal application APIs are implemented; business Activities remain deferred.
 
 GitHub Actions checks protobuf lint and generation consistency, Go formatting, static analysis, workflow determinism, migration-file validation, race-enabled tests, and builds on pull requests and pushes to `main`. Each verification job starts a PostgreSQL `postgres:17.12` service container with a disposable `onboarding_test` database and a readiness health check. CI sets `TEST_DATABASE_URL` with fixed test-only credentials and applies the existing migrations through Goose. It also starts a disposable `temporalio/temporal:1.10.1` development server, waits for its cluster health check, and sets `TEST_TEMPORAL_ADDRESS=localhost:7233` and `TEST_TEMPORAL_NAMESPACE=default`. A failed Temporal startup fails the job; container logs are printed and the container is removed during cleanup. CI runs `go test -race -count=1 -v ./...` so unit, PostgreSQL integration, and live Temporal integration tests run without cached results and appear in the logs. No local `.env`, Docker Compose stack, or worker is required by this job. The live Temporal test verifies that duplicate startup requests reuse the same running workflow and run ID. Pool unit tests cover invalid DSNs and credential redaction; Application tests cover domain validation, repository error classification, round-trips, duplicate request IDs, and concurrent inserts. Startup tests also cover Temporal options, deadline propagation, duplicate classification, safe retries, terminal replay, and startup without business-state writes. Workflow unit tests exercise terms and identity consumption through the Temporal SDK test environment. Historical replay and live end-to-end signaling remain unverified.
 
 For PR 11, service/adapter/workflow tests and the broader ordinary test run passed with integration/API tests explicitly excluded (`go test -skip '^(TestIntegration|TestVerifyIdentityAPI$)' ./...`). Workflow determinism, vet, build, formatting, and diff checks passed. Live PostgreSQL/Temporal integration tests were not run in an approved disposable environment; local race verification was blocked by the configured C compiler lacking 64-bit support. Workflow tests passed before and after cancellation-test consolidation. Tests were not rerun for the 0.13.0 release-documentation update.
+
+For PR 13, the full ordinary and race suites passed, each with 96 top-level tests,
+including PostgreSQL integration tests against the approved disposable database.
+The race run used the installed 64-bit GCC at `C:\msys64\ucrt64\bin\gcc.exe` with
+its bin directory on the process PATH; the default GCC supports only 32-bit builds.
+Vet, build, workflowcheck, Buf lint/generation consistency, formatting, and diff
+checks passed. Application tests were not rerun for this release-documentation update.
 
 [AGENTS.md](AGENTS.md) defines layer responsibilities, consumer-owned interfaces, aggregate persistence, service-owned transaction boundaries, and Temporal consistency and idempotency requirements. Feature work follows staged approval and test review through Red -> Green -> Refactor. Domain and service behavior use unit tests; new repository coverage uses real PostgreSQL integration tests in isolated, disposable databases. Application creation and terms-persistence repository tests now use PostgreSQL integration coverage; generated database mocks remain for applicable infrastructure tests. The guidelines also cover Mockery/Testify usage, command permissions, verification reporting, and human review, with design references under `docs/AI/`.
