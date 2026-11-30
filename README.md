@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.14.0** — Structured process, request, and Temporal logging. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.14.1** — Centralized application RPC error mapping and request logging interceptors. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity and remains durably waiting. Updates, business Activities, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -31,6 +31,7 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |   |-- application/
 |   |   |-- domain/                # Application aggregate, identity, statuses, and domain rules
 |   |   |-- handler/               # One ConnectRPC Handler; methods/interfaces split by use case
+|   |   |-- interceptors/          # Application RPC error mapping and request logging
 |   |   |-- repository/            # Aggregate ApplicationRepository and PostgreSQL transactor
 |   |   |-- service/               # Focused use-case services, narrow interfaces, and WithinTx
 |   |   `-- workflow/              # Main BE Temporal startup and signal adapters; separate from worker code
@@ -59,6 +60,13 @@ StartApplicationService, AcceptTermsService, and SubmitIdentityService each own
 one use case and define only the repository methods they consume. One ConnectRPC
 Handler implements the application service; each implemented RPC and its narrow
 service interface live in a separate use-case file.
+
+Application-specific ConnectRPC interceptors live alongside handlers in
+`internal/application/interceptors`. Handlers return service errors directly;
+the interceptors log original failures and map them to sanitized RPC responses.
+Register `ErrorInterceptor` before `LoggingInterceptor` so logging observes the
+original error before the outer error interceptor maps it. Invalid response
+statuses retain the application ID through `NewResponseMappingError`.
 
 ApplicationRepository persists the application aggregate, including its identity
 and terms records. SQL remains organized in application_repository.go,
@@ -123,8 +131,11 @@ Application, Third-party, and Worker load logging settings from the shell or roo
 (default `text`). Invalid settings stop startup.
 
 Configured logs go to stdout with service and source fields; no log file is
-created. Application handlers log classified failures before sanitized RPC error
-mapping. Services log committed changes at info and replay/delivery details at
+created. The application logging interceptor records RPC success and classified
+failures with procedure, duration, and a valid application ID when available,
+before the error interceptor maps failures to sanitized RPC responses. The logger
+is injected into the interceptor instead of the handler constructor. Services log
+committed changes at info and replay/delivery details at
 debug. Temporal SDK logs share the process logger; workflow milestones use
 Temporal's replay-aware logger. Identity fields, request bodies, credentials, and
 term text must stay out of logs. Logs are operational diagnostics, not durable

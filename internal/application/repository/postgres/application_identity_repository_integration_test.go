@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/interceptors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
 
 	onboardingv1 "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1/onboardingv1connect"
@@ -33,7 +36,7 @@ func submitIdentityRPC(t *testing.T, ctx context.Context, db ApplicationDB, txDB
 	t.Helper()
 	r := NewApplicationRepository(db)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler())))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler())), connect.WithInterceptors(interceptors.ErrorInterceptor()))
 	body, err := protojson.Marshal(&onboardingv1.SubmitIdentityRequest{ApplicationId: id, Identity: identity})
 	if err != nil {
 		panic(err)

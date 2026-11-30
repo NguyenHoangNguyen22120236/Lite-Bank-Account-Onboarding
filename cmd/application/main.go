@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/interceptors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"connectrpc.com/connect"
 
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1/onboardingv1connect"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/handler"
@@ -63,11 +66,13 @@ func run() error {
 		service.NewStartApplicationService(applicationRepository, applicationworkflow.New(temporalClient, temporalConfig.TaskQueue), slog.Default().With("component", "start_application")),
 		service.NewAcceptTermsService(transactor, applicationRepository, signaler, slog.Default().With("component", "accept_terms")),
 		service.NewSubmitIdentityService(transactor, applicationRepository, signaler, slog.Default().With("component", "submit_identity")),
-		slog.Default().With("component", "application_handler"),
 	)
 
 	path, rpcHandler :=
-		onboardingv1connect.NewApplicationServiceHandler(applicationHandler)
+		onboardingv1connect.NewApplicationServiceHandler(applicationHandler,
+			// Logging observes original errors before the outer error interceptor maps them.
+			connect.WithInterceptors(interceptors.ErrorInterceptor(), interceptors.LoggingInterceptor(slog.Default().With("component", "application_handler"))),
+		)
 
 	mux.Handle(path, rpcHandler)
 

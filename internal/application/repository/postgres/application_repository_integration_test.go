@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/interceptors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
 
 	onboardingv1 "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1/onboardingv1connect"
@@ -191,7 +194,7 @@ func TestIntegrationStartApplication(t *testing.T) {
 		starter := NewMockWorkflowStarter(t)
 		starter.EXPECT().EnsureStarted(mock.Anything, mock.Anything, mock.Anything).Return(service.WorkflowStartEstablished, nil).Maybe()
 		_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-			service.NewStartApplicationService(r, starter), service.NewAcceptTermsService(NewTransactor(pool), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(pool), r, nil)))
+			service.NewStartApplicationService(r, starter), service.NewAcceptTermsService(NewTransactor(pool), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(pool), r, nil)), connect.WithInterceptors(interceptors.ErrorInterceptor()))
 		body, err := protojson.Marshal(&onboardingv1.StartApplicationRequest{RequestId: input})
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, onboardingv1connect.ApplicationServiceStartApplicationProcedure, bytes.NewReader(body)).WithContext(ctx)

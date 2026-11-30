@@ -1,4 +1,4 @@
-package handler
+package interceptors
 
 import (
 	"context"
@@ -15,7 +15,7 @@ type Logger interface {
 	Log(context.Context, slog.Level, string, ...any)
 }
 
-// failureDetails classifies failures without emitting a log. Handlers log before
+// failureDetails classifies failures without emitting a log. The logging interceptor logs before
 // RPC mapping so the internal operation chain survives sanitized client responses.
 // Repository and Temporal adapters must sanitize external errors before wrapping.
 func failureDetails(operation, applicationID string, err error) (slog.Level, []any) {
