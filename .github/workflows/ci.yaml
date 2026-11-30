@@ -90,7 +90,40 @@ jobs:
           exit 1
 
       - name: Unit, PostgreSQL, and Temporal integration tests with race detector
-        run: go test -race -count=1 -v ./...
+        run: go test -race -count=1 -v -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: Enforce application coverage thresholds
+        run: |
+          awk -v prefix="$(go list -m)/internal/application/" '
+            NR == 1 { next }
+            index($1, prefix) == 1 {
+              path = substr($1, length(prefix) + 1)
+              split(path, parts, "/")
+              layer = parts[1]
+              if (layer != "service" && layer != "domain" && layer != "repository") next
+              total[layer] += $2
+              if ($3 > 0) covered[layer] += $2
+            }
+            END {
+              split("service domain repository", layers, " ")
+              for (i = 1; i <= 3; i++) {
+                layer = layers[i]
+                if (total[layer] == 0) {
+                  printf "::error::Missing statement coverage for %s\n", layer
+                  failed = 1
+                  continue
+                }
+                printf "%s: %.4f%% (%d/%d statements)\n", layer, 100 * covered[layer] / total[layer], covered[layer], total[layer]
+                if ((layer == "service" && covered[layer] * 100 <= total[layer] * 90) ||
+                    (layer == "domain" && covered[layer] != total[layer]) ||
+                    (layer == "repository" && covered[layer] * 100 <= total[layer] * 80)) {
+                  printf "::error::%s coverage must satisfy service >90%%, domain 100%%, repository >80%%\n", layer
+                  failed = 1
+                }
+              }
+              exit failed
+            }
+          ' coverage.out
 
       - name: Build all packages
         run: go build ./...

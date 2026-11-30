@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.17.1] - 2026-11-30
+
+Application coverage gates and domain validation tests.
+
+### Added
+
+- Enforce statement-weighted application coverage in CI: service >90%, domain 100%, and repository >80%. Missing layer coverage fails the job; thresholds use statement counts rather than rounded percentages.
+- Extend existing domain tests for malformed birth/expiry dates, invalid UTF-8 names, and unknown application status during first terms acceptance and replay. Assert specific identity validation errors.
+
+### Changed
+
+- Collect atomic coverage during the existing full race-test run, using the disposable PostgreSQL and Temporal CI infrastructure.
+- Scope make test-coverage to application service, domain, and repository packages. Local coverage generation does not enforce the CI thresholds.
+
+### Verification
+
+- Application domain tests passed with 100% statement coverage. Production code is unchanged.
+- Diff whitespace checks passed. Full CI and live integration tests were not run locally for this change; local race testing was blocked by the default C compiler lacking 64-bit support.
+
 ## [0.17.0] - 2026-11-30
 
 Third-party Sanctions Screening (PR 15).

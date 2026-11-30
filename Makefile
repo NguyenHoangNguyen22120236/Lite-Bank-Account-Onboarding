@@ -30,11 +30,6 @@ test-coverage:
 		./internal/application/service/... \
 		./internal/application/domain/... \
 		./internal/application/repository/... \
-		./internal/account/service/... \
-		./internal/account/domain/... \
-		./internal/account/repository/... \
-		./internal/thirdparty/service/... \
-		./internal/thirdparty/domain/...
 
 coverage-html:
 	go tool cover -html=coverage.out
