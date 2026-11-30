@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.16.0** — Identity verification Activities and workflow orchestration (PR 14). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.17.0** — Third-party sanctions screening RPC (PR 15). See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. Verified applications wait durably at pending sanctions; identity mismatch completes after persisted rejection. Updates, sanctions processing, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -37,9 +37,9 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |   |   `-- workflow/              # Main BE Temporal startup and signal adapters; separate from worker code
 |   `-- thirdparty/
 |       |-- domain/                # Transport-independent identity and structural validation
-|       |-- handler/               # VerifyIdentity ConnectRPC handler
-|       |-- mock/                  # Immutable identity mock; sanctions placeholder
-|       `-- service/               # Identity verification with injected provider
+|       |-- handler/               # VerifyIdentity and ScreenSanctions ConnectRPC handler
+|       |-- mock/                  # Stateless synthetic identity and sanctions providers
+|       `-- service/               # Identity verification and sanctions screening with injected providers
 |-- buf.yaml                       # Protobuf module and lint configuration
 |-- buf.gen.yaml                   # Protobuf and Connect code generation
 |-- go.mod
@@ -115,7 +115,12 @@ Input receives structural validation; age/current expiry eligibility stays in
 Main BE. Technical errors return sanitized RPC errors, without retries or database
 writes. See API 4 in the [API documentation](api/api-design/api-docs.md) for the
 complete rules and request example. PR 14 calls VerifyIdentity from a Temporal
-Activity; ScreenSanctions and subsequent business Activities remain deferred.
+Activity. PR 15 implements ScreenSanctions through a dedicated service and
+stateless mock provider. Only IDs `000000000002` and `000000000005` match and
+return `clear=false`; all other valid IDs return `clear=true`. Matching uses ID
+only, independent of other identity fields. A match is a successful business
+result, with no status writes or retries. See API 5 for fixtures and sanitized
+error mapping. Sanctions Activity/Workflow integration remains deferred to PR 16.
 
 ## Design Documentation
 
@@ -416,7 +421,10 @@ The local server accepts HTTP/2 only, without TLS (h2c), and the integration tes
 uses `connect.WithGRPC()` over HTTP/2.
 Verify an exact record (`verified=true`), an unknown ID (`verified=false`), and
 malformed input (`InvalidArgument`). The service performs no provider retries or
-application-state writes. ScreenSanctions still returns `Unimplemented`.
+application-state writes. ScreenSanctions uses the same identity request and
+structural validation; send the second or fifth identity fixture to get
+`clear=false`, or the first fixture to get `clear=true`. A sanctions match is
+successful and does not automatically reject an application.
 
 Check both services from Bash or a macOS terminal:
 
@@ -490,7 +498,7 @@ stale paths in the report. The coverage profile is gitignored. The configured
 package list excludes handlers and Temporal adapters/workflows, so this is not
 a whole-repository coverage report.
 
-All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow plus identity verification and status persistence Activities. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, and GetApplicationIdentity with PostgreSQL persistence; ReviewApplication and GetApplication return Unimplemented. Third-party implements VerifyIdentity using an injected mock provider; ScreenSanctions returns Unimplemented. PR 09 startup, PR 10 terms signaling, PR 11 identity signaling, PR 13 internal application APIs, and PR 14 identity processing are implemented; later business Activities remain deferred.
+All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow plus identity verification and status persistence Activities. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, and GetApplicationIdentity with PostgreSQL persistence; ReviewApplication and GetApplication return Unimplemented. Third-party implements VerifyIdentity and ScreenSanctions using separate injected stateless mock providers. PR 15 adds the sanctions RPC; its Activity/Workflow integration remains deferred to PR 16. PR 09 startup, PR 10 terms signaling, PR 11 identity signaling, PR 13 internal application APIs, and PR 14 identity processing are implemented; later business Activities remain deferred.
 
 GitHub Actions checks protobuf lint and generation consistency, Go formatting, static analysis, workflow determinism, migration-file validation, race-enabled tests, and builds on pull requests and pushes to `main`. Each verification job starts a PostgreSQL `postgres:17.12` service container with a disposable `onboarding_test` database and a readiness health check. CI sets `TEST_DATABASE_URL` with fixed test-only credentials and applies the existing migrations through Goose. It also starts a disposable `temporalio/temporal:1.10.1` development server, waits for its cluster health check, and sets `TEST_TEMPORAL_ADDRESS=localhost:7233` and `TEST_TEMPORAL_NAMESPACE=default`. A failed Temporal startup fails the job; container logs are printed and the container is removed during cleanup. CI runs `go test -race -count=1 -v ./...` so unit, PostgreSQL integration, and live Temporal integration tests run without cached results and appear in the logs. No local `.env`, Docker Compose stack, or worker is required by this job. The live Temporal test verifies that duplicate startup requests reuse the same running workflow and run ID. Pool unit tests cover invalid DSNs and credential redaction; Application tests cover domain validation, repository error classification, round-trips, duplicate request IDs, and concurrent inserts. Startup tests also cover Temporal options, deadline propagation, duplicate classification, safe retries, terminal replay, and startup without business-state writes. Workflow unit tests exercise terms and identity consumption through the Temporal SDK test environment. Historical replay and live end-to-end signaling remain unverified.
 

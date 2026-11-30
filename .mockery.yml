@@ -6,6 +6,11 @@ pkgname: "{{.SrcPackageName}}"
 structname: "Mock{{.InterfaceName}}"
 
 packages:
+  github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/thirdparty/service:
+    config:
+      pkgname: service_test
+    interfaces:
+      SanctionsScreener:
   github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/workflow/activities:
     interfaces:
       IdentityReader:

@@ -17,7 +17,11 @@ and completes successfully only after persistence. Updates, automatic delivery
 recovery, and expiry are absent. PR 13 supplies restricted UpdateApplicationStatus
 and GetApplicationIdentity APIs used by these Activities. ReviewApplication and
 GetApplication remain Unimplemented. Account is a
-placeholder; VerifyIdentity uses immutable synthetic fixtures.
+placeholder; VerifyIdentity uses immutable synthetic fixtures. PR 15 implements
+ScreenSanctions through its own use-case service and consumer-owned provider
+port. Its stateless mock matches only synthetic IDs 000000000002 and 000000000005.
+A match returns successful clear=false without persistence or rejection; other
+valid IDs return clear=true. Sanctions Activity/Workflow integration remains PR 16.
 
 ## Target ownership
 

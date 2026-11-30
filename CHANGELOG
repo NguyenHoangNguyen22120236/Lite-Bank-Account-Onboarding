@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.17.0] - 2026-11-30
+
+Third-party Sanctions Screening (PR 15).
+
+### Added
+
+- Implement ScreenSanctions through a dedicated ScreenSanctionsService and consumer-owned SanctionsScreener interface. Reuse domain.Identity and ValidateIdentityStructure without duplicating validation or introducing another identity model.
+- Implement a deterministic, stateless mock provider matching only synthetic IDs 000000000002 and 000000000005 from the existing identity fixtures. Matches return successful clear=false; other valid IDs return clear=true. Non-ID fields do not affect matching.
+- Add table-driven service and actual-provider unit tests for validation delegation, orchestration, business results, provider failures, cancellation, and deadlines. Configure and generate the Mockery service dependency mock.
+
+### Changed
+
+- Replace the ScreenSanctions handler stub with thin request/result mapping and sanitized InvalidArgument, Canceled, DeadlineExceeded, Unavailable, and Internal errors. Technical errors override boolean results; forward caller context without retry loops.
+- Wire the sanctions service and provider into the Third-party server. Preserve VerifyIdentity behavior and scenarios; adjust constructor wiring and remove only the obsolete ScreenSanctions Unimplemented assertion.
+- Document sanctions matching rules, synthetic fixtures, RPC outcomes, and retry ownership in the API guide, architecture, retry policy, and README. Advance VERSION and README to 0.17.0.
+
+### Limitations
+
+- No Temporal sanctions Activity or Workflow changes; integration remains deferred to PR 16. Screening performs no application status updates or persistence, and a match does not automatically reject an application.
+- No protobuf, database, repository, authentication/authorization, or CI configuration changes. The synthetic sanctions list is a training fixture, not a real sanctions dataset.
+
+### Verification
+
+- The ordinary Go test suite, vet, workflowcheck, Buf lint, build, Mockery generation, and diff checks passed during implementation. Existing VerifyIdentity coverage remains green.
+- PostgreSQL and live Temporal integration tests were skipped because TEST_DATABASE_URL and TEST_TEMPORAL_ADDRESS were unset. The local race run was blocked by the default C compiler lacking 64-bit support.
+- This release-documentation update changes only VERSION, README.md, and CHANGELOG; application tests were not rerun for these edits.
+
 ## [0.16.0] - 2026-11-30
 
 Identity Verification Activity (PR 14).

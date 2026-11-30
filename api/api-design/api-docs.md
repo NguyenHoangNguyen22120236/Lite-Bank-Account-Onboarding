@@ -255,8 +255,8 @@ and concurrent calls safe without idempotency keys.
 
 Technical errors are sanitized and take precedence over any boolean result.
 The caller context is forwarded without retries. Technical failures are tested
-with injected provider fakes, rather than special IDs. ScreenSanctions remains
-unimplemented.
+with injected provider fakes, rather than special IDs. ScreenSanctions is
+implemented separately in PR 15.
 
 Example request:
 
@@ -321,6 +321,53 @@ ScreenSanctionsResponse {
     clear: bool
 }
 ```
+
+PR 15 implements `/onboarding.v1.ThirdPartyService/ScreenSanctions` through the
+existing ConnectRPC handler over gRPC/HTTP/2 (local h2c on port `8081`). It reuses
+the IdentityInfo contract and the same structural validation as VerifyIdentity,
+preserving all submitted values and optional email presence. Age and current
+expiry eligibility remain Main BE responsibilities.
+
+The stateless mock sanctions provider matches **ID number only**, exactly:
+
+| Sanctioned ID | Corresponding synthetic identity fixture |
+|---|---|
+| `000000000002` | Mock Citizen Two, born `1985-06-15`, expiry `2041-06-15` |
+| `000000000005` | Mock Citizen Five, born `1988-12-25`, expiry `2044-12-25` |
+
+Both IDs return success with `clear=false`, even if other identity fields differ.
+All other structurally valid IDs return success with `clear=true`, including
+unknown IDs. Name, birth date, expiry, phone, and email do not affect matching.
+The fixed synthetic list is a training fixture, not a real sanctions dataset.
+The provider uses no clock, network, mutable shared data, or failure-triggering IDs.
+Repeated and concurrent calls have identical results without idempotency keys.
+
+| Condition | Connect result |
+|---|---|
+| No sanctions match | Success, `clear=true` |
+| Sanctions match | Success, `clear=false` |
+| Missing or malformed identity | `InvalidArgument`, provider not called |
+| Caller cancellation / deadline | `Canceled` / `DeadlineExceeded` |
+| Provider unavailable | `Unavailable` |
+| Other technical failure | `Internal` |
+
+Technical errors override any boolean result and use sanitized messages; identity
+payloads and raw provider errors are not logged. The service forwards the caller
+context with one provider call and no retry loop. Technical failures are tested
+through an injected Mockery-generated provider mock.
+
+Example match request (use the existing gRPC client/import configuration):
+
+```json
+{"identity":{"idNumber":"000000000002","fullName":"Mock Citizen Two","dateOfBirth":"1985-06-15","idExpiryDate":"2041-06-15","phoneNumber":"0900000000"}}
+```
+
+Response: `{"clear":false}` (protobuf JSON may omit the default false field).
+The API 4 fixture `000000000001` returns `{"clear":true}` when submitted to
+ScreenSanctions. A match is a successful business result, not automatic rejection.
+This RPC performs no persistence or application status changes. The future
+caller owns human-review routing and retries; sanctions Activity/Workflow
+integration remains deferred to PR 16.
 
 ### API 6 - AccountService
 

@@ -32,7 +32,10 @@ func run() error {
 	slog.Debug("Initializing third-party server")
 	mux := http.NewServeMux()
 
-	thirdPartyHandler := handler.New(service.New(mock.NewIdentityVerifier()))
+	thirdPartyHandler := handler.New(
+		service.New(mock.NewIdentityVerifier()),
+		service.NewScreenSanctionsService(mock.NewSanctionsScreener()),
+	)
 
 	path, rpcHandler :=
 		onboardingv1connect.NewThirdPartyServiceHandler(thirdPartyHandler)
