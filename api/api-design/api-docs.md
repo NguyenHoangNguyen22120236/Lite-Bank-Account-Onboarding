@@ -4,9 +4,10 @@ Protobuf files in api/proto/onboarding/v1 are authoritative. PR 09 corrects the
 PR 08 architecture to direct Main BE-to-Temporal SDK calls. StartApplication
 persists pending terms then ensures startup. PR 10 adds post-commit TermsAccepted;
 PR 11 adds post-commit IdentitySubmitted without starting Temporal.
-The workflow consumes terms then identity and remains waiting. PR 13 implements
-restricted UpdateApplicationStatus and GetApplicationIdentity APIs, without workflow
-Activities. Review, GetApplication, sanctions screening, and account processing remain staged.
+PR 14 consumes terms then identity, verifies persisted identity, and calls the
+PR 13 restricted UpdateApplicationStatus API in a separate Activity. Verified
+applications wait at pending sanctions; mismatch rejects and completes after
+persistence. Review, GetApplication, sanctions screening, and account processing remain staged.
 
 Customer-action data/status commit through service-owned Transactor.WithinTx.
 Temporal calls happen after commit. No outbox, dispatcher, delivery tables, or
@@ -470,7 +471,7 @@ message GetApplicationIdentityResponse {
 }
 ```
 
-Future Activities can retrieve persisted identity using the application ID through
+PR 14 VerifyIdentityActivity retrieves persisted identity using the application ID through
 the same service and internal gRPC transport. The ID must be a non-nil UUID or the
 RPC returns InvalidArgument. One ApplicationRepository.GetIdentity query reads
 through the pool without starting a transaction; existing caller transactions
@@ -516,7 +517,7 @@ delivery status. Its fields cannot supply identity, terms, or timestamps needed
 by Activities. GetApplicationIdentity now supplies identity only. UpdateApplicationStatus cannot
 persist account association, review audit, or detailed processing results.
 
-UpdateApplicationStatus is intended for future internal Activities. Main BE still owns
+UpdateApplicationStatus is used by PR 14 internal Activities. Main BE still owns
 domain validation and transactions: expected_status does not authorize arbitrary
 transitions. Current-target replay returns the established outcome; delayed writes
 cannot regress newer state. Durable historical transition identities remain absent.

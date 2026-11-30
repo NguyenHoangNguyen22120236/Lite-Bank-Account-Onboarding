@@ -10,10 +10,12 @@ commits acceptance and sends TermsAccepted directly after commit in PR 10.
 PR 11 commits identity and pending verification atomically, then sends
 IdentitySubmitted directly. Pending verification means ready for processing,
 not that a verification task has started. The worker durably consumes
-TermsAccepted followed by IdentitySubmitted, then waits indefinitely.
-Updates, business Activities, automatic delivery recovery,
-and expiry are absent. PR 13 implements restricted UpdateApplicationStatus and
-GetApplicationIdentity APIs; no workflow calls them yet. ReviewApplication and
+TermsAccepted followed by IdentitySubmitted. PR 14 verifies persisted identity
+inside one Activity, then persists the transition in a separate Activity.
+Verified applications wait durably at pending sanctions; identity mismatch rejects
+and completes successfully only after persistence. Updates, automatic delivery
+recovery, and expiry are absent. PR 13 supplies restricted UpdateApplicationStatus
+and GetApplicationIdentity APIs used by these Activities. ReviewApplication and
 GetApplication remain Unimplemented. Account is a
 placeholder; VerifyIdentity uses immutable synthetic fixtures.
 
@@ -122,7 +124,7 @@ nonterminal acceptance replay resends without business writes; terminal replay
 skips delivery. Failed/uncertain delivery never rolls back acceptance. Retry the
 same application_id/term_id; no eventual delivery or autonomous recovery is promised.
 Missing/closed targets require reconciliation, never SignalWithStart. Updates,
-Activities, and timers below remain future work.
+later Activities, and timers below remain future work.
 
 The v1 payload is application_id, event_id, version=1, and term_id. The Signal
 name TermsAccepted supplies the type; (application_id, term_id) references the
@@ -135,14 +137,14 @@ The worker registers the terms channel immediately, validates envelope identity
 and version, and returns from the terms wait after the first valid event. A selector
 waits for either a Signal or cancellation without an extra receiver coroutine.
 Later duplicates remain buffered and cannot repeat the completed terms step. The
-worker performs no database writes, Activities, or network I/O. Buffered duplicates
+worker performs no database writes or network I/O in workflow code. Buffered duplicates
 can accumulate during long waits; revisit their handling before adding workflow
 completion or Continue-As-New. Consuming them would not remove history events.
 Temporal buffers early Signals. Each wait obtains its own channel;
 identity is consumed only after terms. Identity validation checks the matching
 application, version=1, and expected event ID. ReceiveAsync drops corrupt payloads
 without blocking cancellation inside a selector callback. After identity, the
-workflow waits indefinitely without scheduling Activities. Completed gates never
+workflow executes PR 14 identity verification and status Activities. Completed gates never
 repeat; later duplicates remain buffered.
 
 IdentitySubmitted carries only application_id, event_id, and version=1. The
@@ -160,9 +162,23 @@ Signal payloads carry application ID, event ID, event type/version, and committe
 record reference. PR 13 GetApplicationIdentity reads the immutable identity through
 ApplicationRepository without a new transaction; existing transaction contexts
 remain honored. Other owned-data reads remain future work. Avoid full identity in
-customer-action messages. Identity passed
-to downstream Activities can still enter workflow history; access, retention, and
-payload protection require review before implementation.
+customer-action messages. VerifyIdentityActivity accepts only application_id,
+retrieves identity and calls VerifyIdentity in the same attempt, and returns only
+the boolean result. Identity never enters workflow inputs, results, failure causes,
+or logs. Clients discard raw RPC messages, details, metadata, and causes; Activities
+also sanitize dependency failures before Temporal serialization.
+
+The worker constructs generated ConnectRPC clients with WithGRPC and one reusable
+HTTP client/transport supporting HTTP/2 and local h2c. APPLICATION_SERVICE_URL and
+THIRD_PARTY_SERVICE_URL default to http://localhost:8080 and http://localhost:8081.
+RPCs inherit Activity contexts; neither client nor Activity uses manual retries.
+Worker shutdown closes idle HTTP connections. No direct PostgreSQL dependency is added.
+
+The developer confirmed that old PR 13 executions were terminated before PR 14.
+PR 14 therefore proceeds directly to identity verification after both customer
+gates, without a GetVersion marker or legacy wait branch. Replaying or resetting
+old histories with this implementation is outside the supported rollout scope.
+No execution migration, automatic restart, or database-state repair is supplied.
 
 ## PR 13 internal application APIs
 
@@ -240,7 +256,8 @@ failure; this supersedes the previous recoverable FAILED_TECHNICAL description.
 
 ## Remaining implementation decisions
 
-See db.md for the mismatch inventory. Still decide retry budgets, notification
+See db.md for the mismatch inventory. PR 14 selects the identity/status retry
+budgets in retry-policy.md. Still decide notification
 tracking, internal read/result contracts, authenticated reviewer propagation,
 review aggregate boundary, customer identity mapping, and user/customer ownership.
 PR 11 adds command-free identity consumption and Await, without GetVersion,
