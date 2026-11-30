@@ -148,6 +148,13 @@ to prevent it. Stable facts and workflow guards must tolerate that stale message
 VerifyIdentity itself still makes one provider call with caller context and no
 retry loop. It does not persist results or reject applications. Its immutable
 fixture provider has no network I/O. PR 14 caller Activities own retry behavior.
+PR 15 ScreenSanctions likewise makes one provider call with caller context and
+no retries or persistence. A sanctions match returns successful clear=false;
+no match returns clear=true. Invalid input, cancellation, deadlines, provider
+unavailability, and unexpected failures map to sanitized InvalidArgument,
+Canceled, DeadlineExceeded, Unavailable, and Internal respectively. No technical
+failure is represented by the clear boolean. Sanctions caller Activity retries
+and human-review routing remain deferred to PR 16.
 Sanitize errors and never place customer data or credentials in logs/alerts.
 
 ## Terminal persistence and recovery

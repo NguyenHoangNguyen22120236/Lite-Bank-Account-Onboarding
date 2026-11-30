@@ -52,7 +52,7 @@ func TestVerifyIdentityAPI(t *testing.T) {
 				return mockProvider.VerifyIdentity(ctx, i)
 			})
 			mux := http.NewServeMux()
-			path, rpc := onboardingv1connect.NewThirdPartyServiceHandler(handler.New(service.New(provider)))
+			path, rpc := onboardingv1connect.NewThirdPartyServiceHandler(handler.New(service.New(provider), nil))
 			mux.Handle(path, rpc)
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, 2, r.ProtoMajor)
@@ -80,10 +80,6 @@ func TestVerifyIdentityAPI(t *testing.T) {
 				for _, secret := range []string{"private", "000000000001", "Mock Citizen"} {
 					require.NotContains(t, err.Error(), secret)
 				}
-			}
-			if tt.name == "verified" {
-				_, err := client.ScreenSanctions(context.Background(), connect.NewRequest(&onboardingv1.ScreenSanctionsRequest{Identity: input}))
-				require.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
 			}
 		})
 	}
