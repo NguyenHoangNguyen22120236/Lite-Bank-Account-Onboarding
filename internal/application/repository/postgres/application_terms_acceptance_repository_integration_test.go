@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/interceptors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
 
 	onboardingv1 "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1/onboardingv1connect"
@@ -27,7 +30,7 @@ import (
 func acceptTermsRPC(ctx context.Context, pool *pgxpool.Pool, id, term string) *httptest.ResponseRecorder {
 	r := NewApplicationRepository(pool)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(pool), r, successfulTermsSignaler()), service.NewSubmitIdentityService(NewTransactor(pool), r, nil)))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(pool), r, successfulTermsSignaler()), service.NewSubmitIdentityService(NewTransactor(pool), r, nil)), connect.WithInterceptors(interceptors.ErrorInterceptor()))
 	body, err := protojson.Marshal(&onboardingv1.AcceptTermsRequest{ApplicationId: id, TermId: term})
 	if err != nil {
 		panic(err)

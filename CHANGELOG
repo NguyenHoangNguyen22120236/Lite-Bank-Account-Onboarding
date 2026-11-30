@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.14.1] - 2026-11-30
+
+Centralized application RPC error mapping and request logging interceptors.
+
+### Added
+
+- Application-specific ErrorInterceptor and LoggingInterceptor in internal/application/interceptors, alongside the handler package.
+- RPC completion and failure logs with procedure, duration, and a valid application ID when available; response-mapping errors retain the application ID for logging.
+
+### Changed
+
+- Move per-RPC error mapping and failure classification out of StartApplication, AcceptTerms, and SubmitIdentity handlers into the interceptor package. Preserve existing per-procedure mapping precedence and sanitized messages; pass existing Connect errors through.
+- Register the error interceptor outside the logging interceptor so logs observe original errors before client-facing mapping. Inject the request logger into the logging interceptor instead of the handler constructor.
+- Update existing PostgreSQL integration-test RPC wiring to register the error interceptor.
+- Advance VERSION and README to 0.14.1 and document interceptor ownership and registration order.
+
+### Limitations
+
+- No business workflow, protobuf, or database schema changes. Logs do not provide durable auditing or delivery recovery.
+- No dedicated interceptor tests are included. The process logging guide still describes the earlier handler-based logging arrangement; README reflects the current implementation.
+
+### Verification
+
+- Relevant application domain, service, and repository package test runs passed before and after the package move; handler, interceptor, and application command packages compiled but contain no tests. go vet ./... and git diff --check passed.
+- Live PostgreSQL and Temporal integration tests were not executed. This release-documentation update was checked against the current working tree; application tests were not rerun for documentation-only edits.
+
 ## [0.14.0] - 2026-11-29
 
 Structured process, request, and Temporal logging.
