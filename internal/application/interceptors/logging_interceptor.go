@@ -66,6 +66,10 @@ func rpcOperation(procedure string) string {
 		return "accept_terms"
 	case onboardingv1connect.ApplicationServiceSubmitIdentityProcedure:
 		return "submit_identity"
+	case onboardingv1connect.ApplicationServiceUpdateApplicationStatusProcedure:
+		return "update_application_status"
+	case onboardingv1connect.ApplicationServiceGetApplicationIdentityProcedure:
+		return "get_application_identity"
 	default:
 		return procedure
 	}

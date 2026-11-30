@@ -30,10 +30,12 @@ type ApplicationRepository struct {
 }
 
 var (
-	_ ApplicationDB                      = (*pgxpool.Pool)(nil)
-	_ service.StartApplicationRepository = (*ApplicationRepository)(nil)
-	_ service.AcceptTermsRepository      = (*ApplicationRepository)(nil)
-	_ service.SubmitIdentityRepository   = (*ApplicationRepository)(nil)
+	_ ApplicationDB                             = (*pgxpool.Pool)(nil)
+	_ service.StartApplicationRepository        = (*ApplicationRepository)(nil)
+	_ service.AcceptTermsRepository             = (*ApplicationRepository)(nil)
+	_ service.SubmitIdentityRepository          = (*ApplicationRepository)(nil)
+	_ service.UpdateApplicationStatusRepository = (*ApplicationRepository)(nil)
+	_ service.GetApplicationIdentityRepository  = (*ApplicationRepository)(nil)
 )
 
 // NewApplicationRepository uses a pool opened by platform/postgres.Open. The caller owns its lifetime.
@@ -159,4 +161,20 @@ func (r *ApplicationRepository) database(ctx context.Context) ApplicationDB {
 		return tx
 	}
 	return r.db
+}
+
+// UpdateStatus persists lifecycle fields under the service-owned transaction.
+func (r *ApplicationRepository) UpdateStatus(ctx context.Context, app domain.Application, expected domain.ApplicationStatus) (domain.Application, error) {
+	tx, ok := transactionFromContext(ctx)
+	if !ok {
+		return domain.Application{}, transactionRequired()
+	}
+	stored, err := readApplication(ctx, "update application status", tx.QueryRow(ctx,
+		`UPDATE applications SET status=$2, updated_at=$3, completed_at=$4, rejected_at_step=$5
+		WHERE application_id=$1 AND status=$6 RETURNING `+columns,
+		app.ApplicationID, string(app.Status), app.UpdatedAt, app.CompletedAt, app.RejectedAtStep, string(expected)))
+	if errors.Is(err, repository.ErrNotFound) {
+		return domain.Application{}, fmt.Errorf("conditional status update: %w", repository.ErrDatabase)
+	}
+	return stored, err
 }

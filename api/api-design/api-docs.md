@@ -4,8 +4,9 @@ Protobuf files in api/proto/onboarding/v1 are authoritative. PR 09 corrects the
 PR 08 architecture to direct Main BE-to-Temporal SDK calls. StartApplication
 persists pending terms then ensures startup. PR 10 adds post-commit TermsAccepted;
 PR 11 adds post-commit IdentitySubmitted without starting Temporal.
-The workflow consumes terms then identity and remains waiting. Review, GetApplication,
-UpdateApplicationStatus, sanctions screening, and account processing remain staged.
+The workflow consumes terms then identity and remains waiting. PR 13 implements
+restricted UpdateApplicationStatus and GetApplicationIdentity APIs, without workflow
+Activities. Review, GetApplication, sanctions screening, and account processing remain staged.
 
 Customer-action data/status commit through service-owned Transactor.WithinTx.
 Temporal calls happen after commit. No outbox, dispatcher, delivery tables, or
@@ -418,6 +419,69 @@ message UpdateApplicationStatusResponse {
 ```
 
 
+PR 13 implements this internal RPC through the existing ConnectRPC route. Main BE
+supports gRPC over unencrypted HTTP/2 (h2c), alongside HTTP/1 Connect clients, on
+port 8080. Generated clients select gRPC with `connect.WithGRPC()` and an HTTP/2
+transport. Authentication and authorization are outside this PR.
+
+Allowed edges (APPLICATION_STATUS_ prefix omitted):
+
+| expected_status | new_status | rejected_at_step |
+|---|---|---|
+| PENDING_IDENTITY_VERIFICATION | PENDING_SANCTIONS_SCREENING | Absent |
+| PENDING_IDENTITY_VERIFICATION | REJECTED | IDENTITY_VERIFICATION |
+| PENDING_IDENTITY_VERIFICATION | FAILED_TECHNICAL | Absent |
+| PENDING_SANCTIONS_SCREENING | APPROVED | Absent |
+| PENDING_SANCTIONS_SCREENING | PENDING_HUMAN_REVIEW | Absent |
+| PENDING_SANCTIONS_SCREENING | FAILED_TECHNICAL | Absent |
+| APPROVED | PENDING_ACCOUNT_CREATION | Absent |
+
+`application_id` must be a non-nil UUID. Status values must be known and not
+UNSPECIFIED. Rejection requires a known non-UNSPECIFIED step; every other target
+requires absence. Malformed fields return InvalidArgument. Valid fields naming a
+forbidden edge or a wrong rejection step return FailedPrecondition. Human review
+outcomes, account completion, customer-action transitions, legacy startup edges,
+self-transitions, and outgoing terminal transitions are forbidden.
+
+The service locks the application inside WithinTx. When current status equals
+expected_status, it applies the domain transition and conditionally persists all
+lifecycle fields. REJECTED and FAILED_TECHNICAL set completed_at equal to updated_at;
+nonterminal targets keep completed_at NULL. Only rejection stores a rejection step.
+Inconsistent existing lifecycle metadata fails without repair.
+
+After validating the requested edge, matching current target and rejection metadata
+is a successful replay without UPDATE or timestamp changes. Newer states or
+conflicting metadata return FailedPrecondition. There is no durable transition
+ledger or historical replay guarantee. Technical-failure callers must exhaust
+appropriate retries first; generic updates cannot reconcile uncertain account effects.
+Missing applications return NotFound. Database errors return sanitized Internal;
+context cancellation/deadlines retain Canceled/DeadlineExceeded. Uncertain commit
+is resolved by retrying the same payload; an error does not prove rollback.
+
+### API 10 — GetApplicationIdentity (internal)
+
+```protobuf
+message GetApplicationIdentityRequest {
+  string application_id = 1;
+}
+
+message GetApplicationIdentityResponse {
+  IdentityInfo identity = 1;
+}
+```
+
+Future Activities can retrieve persisted identity using the application ID through
+the same service and internal gRPC transport. The ID must be a non-nil UUID or the
+RPC returns InvalidArgument. One ApplicationRepository.GetIdentity query reads
+through the pool without starting a transaction; existing caller transactions
+remain honored. No identity returns NotFound, both for an absent application and
+an application awaiting submission. No application lookup or additional SQL is needed.
+
+Success preserves stored strings and optional email presence. Reads work at any
+status and do not revalidate age/current expiry or change timestamps. Database and
+context errors follow the same sanitized codes as status updates. Identity payloads
+are never logged. SubmitIdentity retains its existing parent lock and transaction.
+
 ## Review completion semantics (target)
 
 Main BE authenticates/authorizes the banker; reviewer_id is not a request field.
@@ -449,16 +513,17 @@ These rules and EXPIRED require later implementation/contract/schema approval.
 
 GetApplication is the persisted business-status view, not Temporal execution or
 delivery status. Its fields cannot supply identity, terms, or timestamps needed
-by Activities. No owned-data read API exists yet. UpdateApplicationStatus cannot
+by Activities. GetApplicationIdentity now supplies identity only. UpdateApplicationStatus cannot
 persist account association, review audit, or detailed processing results.
 
-UpdateApplicationStatus is intended for authorized Activities. Main BE still owns
+UpdateApplicationStatus is intended for future internal Activities. Main BE still owns
 domain validation and transactions: expected_status does not authorize arbitrary
-transitions. Exact replay returns the established result; delayed writes cannot
-regress newer state. Detailed replay identities/errors need implementation design.
+transitions. Current-target replay returns the established outcome; delayed writes
+cannot regress newer state. Durable historical transition identities remain absent.
 
-CreateAccount only receives application_id: authorized identity lookup and
-user/customer write ownership remain unresolved. Do not invent fields or permit
+CreateAccount only receives application_id: GetApplicationIdentity supplies the
+owned identity read, while user/customer write ownership remains unresolved.
+Do not invent fields or permit
 cross-service table reads. Account replay must return the same account; uncertain
 side effects must be reconciled before technical failure classification.
 
@@ -468,6 +533,7 @@ RPCs. PR 10 TermsAccepted carries application_id, event_id, version=1, and term_
 the Signal name supplies the type and the application/term pair is the committed
 reference. PR 11 IdentitySubmitted carries application_id, event_id, and version=1;
 application_id references its single immutable identity without exposing PII.
-Event identity encoding is fixed in architecture.md. Owned-data read and result
+Event identity encoding is fixed in architecture.md. Other owned-data reads and
+detailed result
 schemas remain future work. Notification outcome
 tracking and permanent review-request replay storage also require design.

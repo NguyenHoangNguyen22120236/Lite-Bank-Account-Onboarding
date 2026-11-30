@@ -36,7 +36,7 @@ A committed application remains even if startup or the response fails.
 | Worker offline/restarted | Server retains accepted history; durable waits resume when compatible worker returns |
 | Review Update timeout after acceptance | Retry same review_request_id/payload; return durable result |
 | Review persistence Activity retry | Same audit/request identity; no overwrite of accepted competing review |
-| Status Activity response lost | Same transition replay returns established result; newer state is preserved |
+| Status Activity response lost | Replay succeeds only while current target and rejection metadata match; further progression returns FailedPrecondition and preserves newer state |
 | Account response lost | Retry/read using application_id; return existing account |
 | Account exists but completion write fails | Retry completion persistence; never create another account or declare failure solely from uncertainty |
 | Notification response lost | Retry stable notification identity; duplicates remain possible if provider cannot deduplicate |
@@ -127,10 +127,22 @@ Sanitize errors and never place customer data or credentials in logs/alerts.
 
 ## Terminal persistence and recovery
 
-Main BE enforces valid conditional transitions through domain rules and
-Transactor.WithinTx. An exact transition replay succeeds; a delayed request must
-not overwrite a newer state. expected_status alone is not a complete transition
-or idempotency policy. Define outcome identity for each future internal operation.
+PR 13 enforces restricted conditional transitions through domain rules and
+Transactor.WithinTx with an application-row lock. An allowed edge whose current
+target and rejection metadata match is a read-only replay, including matching
+terminal rejection/failure. A delayed request after further progression returns
+FailedPrecondition without overwriting newer state. The request has no durable
+transition identity or ledger: this is outcome matching, not historical proof of
+which request committed. Retry the same expected/new status and metadata after an
+uncertain commit; do not change the payload to force acceptance. No automatic
+retry or Temporal delivery is introduced by either internal API.
+
+GetApplicationIdentity is a read-only lookup with no application retry loop or
+current eligibility check. A missing identity returns NotFound. Human review and
+account completion cannot be performed by generic status updates. Technical
+failure is permitted only from identity verification or sanctions screening;
+callers must exhaust appropriate retries before classification. Reconciliation
+for uncertain account side effects remains a later dedicated capability.
 
 COMPLETED, REJECTED, FAILED_TECHNICAL, and proposed EXPIRED are terminal.
 Normal workflow closure follows required persistence and completion of active

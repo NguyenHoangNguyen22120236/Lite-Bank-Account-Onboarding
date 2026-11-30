@@ -8,6 +8,14 @@ Current workflow code consumes terms, then identity, then waits indefinitely.
 Diagrams show the full target; deadlines and later processing are future work.
 See architecture.md and retry-policy.md for ownership and recovery.
 
+PR 13 supplies GetApplicationIdentity and restricted UpdateApplicationStatus RPCs;
+Activities are still absent. Identity lookup is one ApplicationRepository read,
+using the pool unless a transaction context is supplied. Status writes validate
+the requested edge, then use WithinTx, GetByIDForUpdate, a domain decision, and a
+conditional lifecycle-field UPDATE. Matching current-target replay commits a
+read-only transaction; stale/conflicting requests fail without overwriting state.
+Human review persistence and account completion below remain future dedicated APIs.
+
 ## Creation and customer actions
 
 ```mermaid
@@ -64,9 +72,9 @@ sequenceDiagram
     participant Third as Third-party Service
     participant Account as Account Service
     participant Notify as Notification provider
-    W->>A: Load committed application and identity
-    A->>Main: Read application data (future contract)
-    Main-->>A: Persisted data
+    W->>A: Load committed identity
+    A->>Main: GetApplicationIdentity(application_id)
+    Main-->>A: Persisted IdentityInfo
     W->>A: Verify identity
     A->>Third: VerifyIdentity
     Third-->>A: verified

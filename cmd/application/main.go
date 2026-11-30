@@ -66,6 +66,8 @@ func run() error {
 		service.NewStartApplicationService(applicationRepository, applicationworkflow.New(temporalClient, temporalConfig.TaskQueue), slog.Default().With("component", "start_application")),
 		service.NewAcceptTermsService(transactor, applicationRepository, signaler, slog.Default().With("component", "accept_terms")),
 		service.NewSubmitIdentityService(transactor, applicationRepository, signaler, slog.Default().With("component", "submit_identity")),
+		service.NewUpdateApplicationStatusService(transactor, applicationRepository),
+		service.NewGetApplicationIdentityService(applicationRepository),
 	)
 
 	path, rpcHandler :=
@@ -88,7 +90,11 @@ func run() error {
 
 	slog.Info("Starting application HTTP server", "address", addr)
 
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
 	server := &http.Server{
+		Protocols:         protocols,
 		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second, // Prevent Slowloris attack

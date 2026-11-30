@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.15.0] - 2026-11-30
+
+Internal Application APIs (PR 13).
+
+### Added
+
+- Implement UpdateApplicationStatus through a use-case service, consumer-owned ports, domain transition rules, and thin handler mapping. Restrict generic updates to the approved verification/screening/approval edges.
+- Add GetApplicationIdentity RPC using the existing IdentityInfo message and regenerate protobuf/Connect bindings. Read persisted identity through a dedicated service and the existing ApplicationRepository.GetIdentity query.
+- Add domain/service unit tests and extend PostgreSQL integration tests for status persistence, transaction guards, rollback, concurrent outcomes, stale requests, replay timestamps, and pool/transaction identity reads. Generate the new consumer-port mocks through Mockery.
+
+### Changed
+
+- Serialize status updates using Transactor.WithinTx and GetByIDForUpdate; conditionally persist status, updated_at, completed_at, and rejected_at_step atomically. REJECTED and FAILED_TECHNICAL record completion time; exact current-target replay performs no UPDATE or timestamp changes.
+- Allow GetIdentity to use the pool when no transaction is supplied while preserving transaction-context routing for SubmitIdentity. Preserve stored identity values and optional email presence without current eligibility revalidation.
+- Extend existing Error/Logging Interceptors for both RPCs without logging identity payloads; wire services through constructor injection and update existing integration-test constructors.
+- Enable Main BE HTTP/1 and unencrypted HTTP/2 (h2c) on port 8080 for internal gRPC clients.
+- Update architecture, lifecycle/sequence, retry, database, and API documentation. Advance VERSION and README to 0.15.0.
+
+### Limitations
+
+- Replay matches only the persisted current target and rejection metadata after validating the requested edge. Further progression returns FailedPrecondition; no durable transition ledger or historical replay identity is introduced.
+- Generic updates cannot perform customer-action transitions, human review outcomes, account completion, legacy startup transitions, or outgoing terminal transitions. Technical failure is limited to verification/screening; callers must exhaust appropriate retries first.
+- No authentication, authorization, Activities, sanctions processing, human review implementation, account creation, public GetApplication implementation, schema migrations, outbox, background retries, or reconciliation. The workflow still waits after identity; no new handler or interceptor tests are included.
+
+### Verification
+
+- Before this documentation update, go test ./... and go test -race ./... passed with 96 top-level tests each, including PostgreSQL integration tests in the approved disposable environment. Race tests used the installed 64-bit GCC and its process-local DLL search path instead of the default 32-bit compiler.
+- go vet ./..., make build, make workflowcheck, Buf lint/generation consistency, formatting, and diff checks passed during implementation.
+- This release-documentation update changes only VERSION, README.md, and CHANGELOG. Application tests were not rerun for these prose/version edits.
+
 ## [0.14.1] - 2026-11-30
 
 Centralized application RPC error mapping and request logging interceptors.

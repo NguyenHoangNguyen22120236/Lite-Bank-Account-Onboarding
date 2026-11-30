@@ -35,6 +35,16 @@ func (*responseMappingError) Error() string {
 
 // Rules are scoped to each RPC to preserve existing mapping precedence.
 var procedureErrorMappings = map[string][]errorMapping{
+	onboardingv1connect.ApplicationServiceUpdateApplicationStatusProcedure: {
+		{service.ErrInvalidApplicationID, connect.CodeInvalidArgument, service.ErrInvalidApplicationID},
+		{domain.ErrInvalidStatusUpdate, connect.CodeInvalidArgument, domain.ErrInvalidStatusUpdate},
+		{domain.ErrInvalidStatusTransition, connect.CodeFailedPrecondition, domain.ErrInvalidStatusTransition},
+		{repository.ErrNotFound, connect.CodeNotFound, repository.ErrNotFound},
+	},
+	onboardingv1connect.ApplicationServiceGetApplicationIdentityProcedure: {
+		{service.ErrInvalidApplicationID, connect.CodeInvalidArgument, service.ErrInvalidApplicationID},
+		{repository.ErrNotFound, connect.CodeNotFound, repository.ErrNotFound},
+	},
 	onboardingv1connect.ApplicationServiceStartApplicationProcedure: {
 		{service.ErrWorkflowClosed, connect.CodeFailedPrecondition, errors.New("workflow requires operational reconciliation")},
 		{service.ErrWorkflowStateInconsistent, connect.CodeFailedPrecondition, errors.New("workflow requires operational reconciliation")},
@@ -104,6 +114,10 @@ func rpcError(procedure string, err error) error {
 		message = "could not accept terms"
 	case onboardingv1connect.ApplicationServiceSubmitIdentityProcedure:
 		message = "could not submit identity"
+	case onboardingv1connect.ApplicationServiceUpdateApplicationStatusProcedure:
+		message = "could not update application status"
+	case onboardingv1connect.ApplicationServiceGetApplicationIdentityProcedure:
+		message = "could not get application identity"
 	}
 	return connect.NewError(connect.CodeInternal, errors.New(message))
 }

@@ -31,12 +31,60 @@ func identityPayload() *onboardingv1.IdentityInfo {
 	return &onboardingv1.IdentityInfo{IdNumber: "079123456789", FullName: " Nguyen Van A ", DateOfBirth: "2000-02-29", IdExpiryDate: "2099-05-15", PhoneNumber: "0901234567"}
 }
 
+func TestIntegrationGetIdentityPoolAndTransaction(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	r, tx := NewApplicationRepository(pool), NewTransactor(pool)
+	for _, present := range []bool{false, true} {
+		name := "absent email"
+		if present {
+			name = "present empty email"
+		}
+		t.Run(name, func(t *testing.T) {
+			app := identityFixture(t, ctx, pool, domain.ApplicationStatusPendingIdentitySubmission)
+			missing, err := r.GetIdentity(ctx, app.ApplicationID)
+			require.NoError(t, err)
+			require.Nil(t, missing)
+			input := domain.Identity{ApplicationID: app.ApplicationID, IDNumber: "000000000777", FullName: " Synthetic Citizen ", DateOfBirth: "1992-02-29", IDExpiryDate: "2020-01-01", PhoneNumber: " 0900000777 ", CreatedAt: app.UpdatedAt}
+			if present {
+				email := ""
+				input.Email = &email
+			}
+			require.NoError(t, tx.WithinTx(ctx, func(txCtx context.Context) error {
+				if err := r.InsertIdentity(txCtx, input); err != nil {
+					return err
+				}
+				got, err := r.GetIdentity(txCtx, app.ApplicationID)
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				got.CreatedAt = got.CreatedAt.UTC()
+				require.Equal(t, &input, got)
+				// The pool must not see the uncommitted insertion; the transaction must see it.
+				outside, err := r.GetIdentity(ctx, app.ApplicationID)
+				require.NoError(t, err)
+				require.Nil(t, outside)
+				return nil
+			}))
+			got, err := r.GetIdentity(ctx, app.ApplicationID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			got.CreatedAt = got.CreatedAt.UTC()
+			require.Equal(t, &input, got)
+			untouched, err := r.GetByID(ctx, app.ApplicationID)
+			require.NoError(t, err)
+			assertApplication(t, untouched, app)
+		})
+	}
+	missing, err := r.GetIdentity(ctx, uuid.New())
+	require.NoError(t, err)
+	require.Nil(t, missing)
+}
+
 // Fresh layers exercise the generated Connect route without an HTTP listener.
 func submitIdentityRPC(t *testing.T, ctx context.Context, db ApplicationDB, txDB TransactorDB, id string, identity *onboardingv1.IdentityInfo) *httptest.ResponseRecorder {
 	t.Helper()
 	r := NewApplicationRepository(db)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler())), connect.WithInterceptors(interceptors.ErrorInterceptor()))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler()), service.NewUpdateApplicationStatusService(NewTransactor(txDB), r), service.NewGetApplicationIdentityService(r)), connect.WithInterceptors(interceptors.ErrorInterceptor()))
 	body, err := protojson.Marshal(&onboardingv1.SubmitIdentityRequest{ApplicationId: id, Identity: identity})
 	if err != nil {
 		panic(err)

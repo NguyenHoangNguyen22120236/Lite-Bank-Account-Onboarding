@@ -30,6 +30,8 @@ packages:
             filename: workflow_mocks_test.go
             pkgname: postgres
       SubmitIdentityRepository:
+      UpdateApplicationStatusRepository:
+      GetApplicationIdentityRepository:
       IdentitySubmittedSignaler:
         configs:
           - dir: "{{.InterfaceDir}}"

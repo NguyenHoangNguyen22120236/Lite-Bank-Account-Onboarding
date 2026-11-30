@@ -183,14 +183,15 @@ func TestTransactionRequiredOperationsRejectCallerContext(t *testing.T) {
 	app := NewApplicationRepository(NewMockApplicationDB(t))
 	ctx, id := context.Background(), uuid.New()
 	_, lockErr := app.GetByIDForUpdate(ctx, id)
-	_, identityErr := app.GetIdentity(ctx, id)
 	_, termsErr := app.GetTermIDs(ctx, id)
 	insertIdentityErr := app.InsertIdentity(ctx, domain.Identity{ApplicationID: id})
 	insertTermsErr := app.InsertTermsAcceptance(ctx, domain.TermsAcceptance{ApplicationID: id})
 	advanceTermsErr := app.AdvanceAfterTerms(ctx, domain.TermsAcceptance{ApplicationID: id})
 	_, advanceIdentityErr := app.AdvanceAfterIdentity(ctx, domain.Identity{ApplicationID: id})
 	_, workflowErr := app.ResolveWorkflowStart(ctx, id, domain.ApplicationStatusPendingIdentityVerification, time.Now())
-	for _, err := range []error{lockErr, identityErr, termsErr, insertIdentityErr, insertTermsErr, advanceTermsErr, advanceIdentityErr, workflowErr} {
+	// GetIdentity also supports standalone reads; its transaction routing is covered
+	// by TestIntegrationGetIdentityPoolAndTransaction.
+	for _, err := range []error{lockErr, termsErr, insertIdentityErr, insertTermsErr, advanceTermsErr, advanceIdentityErr, workflowErr} {
 		require.ErrorIs(t, err, repository.ErrDatabase)
 	}
 }
