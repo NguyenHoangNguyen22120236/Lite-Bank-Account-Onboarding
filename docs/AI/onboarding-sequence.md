@@ -2,14 +2,16 @@
 
 Future orchestration target corrected in PR 09 to direct SDK communication.
 Startup is implemented in PR 09; PR 10 adds TermsAccepted delivery and consumption.
-PR 11 adds IdentitySubmitted delivery and consumption. Updates, Activities, and
+PR 11 adds IdentitySubmitted delivery and consumption. Updates, later Activities, and
 expiry remain staged. These internal messages are not new protobuf declarations.
-Current workflow code consumes terms, then identity, then waits indefinitely.
+PR 14 consumes terms then identity, verifies identity, and persists the result.
+Pending sanctions waits durably; identity rejection completes successfully after
+persistence. No sanctions processing or notification is scheduled in this PR.
 Diagrams show the full target; deadlines and later processing are future work.
 See architecture.md and retry-policy.md for ownership and recovery.
 
 PR 13 supplies GetApplicationIdentity and restricted UpdateApplicationStatus RPCs;
-Activities are still absent. Identity lookup is one ApplicationRepository read,
+PR 14 calls both from Activities. Identity lookup is one ApplicationRepository read,
 using the pool unless a transaction context is supplied. Status writes validate
 the requested edge, then use WithinTx, GetByIDForUpdate, a domain decision, and a
 conditional lifecycle-field UPDATE. Matching current-target replay commits a
@@ -72,19 +74,20 @@ sequenceDiagram
     participant Third as Third-party Service
     participant Account as Account Service
     participant Notify as Notification provider
-    W->>A: Load committed identity
+    W->>A: VerifyIdentityActivity(application_id)
     A->>Main: GetApplicationIdentity(application_id)
     Main-->>A: Persisted IdentityInfo
-    W->>A: Verify identity
-    A->>Third: VerifyIdentity
+    A->>Third: VerifyIdentity(identity retained inside Activity)
     Third-->>A: verified
+    A-->>W: verified only
     alt Identity mismatch
-        W->>A: Persist rejection
+        W->>A: UpdateApplicationStatusActivity: persist identity rejection
         A->>Main: Domain-validated conditional rejection
     else Verified
-        W->>A: Persist pending sanctions
+        W->>A: UpdateApplicationStatusActivity: persist pending sanctions
         A->>Main: Conditional transition
-        W->>A: Screen sanctions
+        Note over W: PR 14 waits here; subsequent steps are future work
+        W->>A: Screen sanctions (future)
         A->>Third: ScreenSanctions
         Third-->>A: clear
         alt Clear

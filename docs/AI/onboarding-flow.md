@@ -2,11 +2,13 @@
 
 This is the future orchestration target, corrected in PR 09 to direct SDK calls.
 PR 09 implements startup; PR 10 adds post-commit TermsAccepted; PR 11 adds
-IdentitySubmitted. Both waits are durable; the workflow keeps waiting after
-identity. Updates, Activities, and timers remain staged. Status labels omit
+IdentitySubmitted. Both waits are durable. PR 14 verifies identity and persists
+pending sanctions or identity rejection in separate Activities. Pending sanctions
+waits durably; rejection completes only after persistence. Updates, later Activities,
+and timers remain staged. Status labels omit
 APPLICATION_STATUS_. EXPIRED requires a future additive contract/schema change.
 
-PR 13 implements internal status persistence and identity lookup, not orchestration.
+PR 13 implements internal status persistence and identity lookup used by PR 14.
 The generic status API permits only verification to screening/rejection/technical
 failure, screening to approval/human review/technical failure, and approval to
 pending account creation. Rejection must name IDENTITY_VERIFICATION. Customer-action

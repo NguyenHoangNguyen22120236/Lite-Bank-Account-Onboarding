@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.16.0] - 2026-11-30
+
+Identity Verification Activity (PR 14).
+
+### Added
+
+- Implement Application and Third-party adapters using generated ConnectRPC clients in gRPC mode for GetApplicationIdentity, VerifyIdentity, and UpdateApplicationStatus. Preserve context deadlines/cancellation and sanitize RPC failures without retaining sensitive messages, details, or causes.
+- Implement VerifyIdentityActivity with application_id input and a boolean result. Retrieve persisted identity and verify it inside the same Activity so identity never enters workflow history. Add a separate UpdateApplicationStatusActivity through consumer-owned interfaces and constructor injection; the worker never accesses PostgreSQL.
+- Add Activity/client unit tests and Temporal SDK orchestration tests for outcomes, cancellation, error classification, retry/backoff options, response validation, and unchanged status commands across persistence retries. Configure and generate Mockery mocks for Activity dependencies.
+
+### Changed
+
+- Extend OnboardingWorkflow after both customer Signals. Verified identity conditionally advances PENDING_IDENTITY_VERIFICATION to PENDING_SANCTIONS_SCREENING and waits durably; mismatch persists REJECTED at IDENTITY_VERIFICATION before successful completion.
+- Set shared Activity options in OnboardingWorkflow: 10-second StartToCloseTimeout, 60-second ScheduleToCloseTimeout, 1-second initial interval, 2.0 backoff coefficient, 10-second maximum interval, and 3 maximum attempts. Use Temporal retries without manual client or Activity retry loops.
+- Persist FAILED_TECHNICAL only for eligible exhausted verification failures/timeouts. Fail for reconciliation on nonretryable verification errors or unresolved status writes; never change an uncertain persistence target or repeat completed verification to retry persistence.
+- Register named Activities in the worker and share one reusable HTTP/2 transport/client supporting local h2c. Add APPLICATION_SERVICE_URL and THIRD_PARTY_SERVICE_URL with localhost defaults on ports 8080 and 8081.
+- Separate workflow coordination, identity processing, and persistence error handling into focused functions. Preserve Signal idempotency and cancellation handling.
+- Update architecture, lifecycle/sequence, retry, and API documentation; advance VERSION and README to 0.16.0.
+
+### Limitations
+
+- Old PR 13 executions were terminated by the developer. No GetVersion branch, legacy replay tests, execution migration, automatic reset/restart, or database repair is included; replay/reset of those old histories is outside the rollout scope.
+- Status replay matches the current target and metadata only; later progression/conflicts require reconciliation. Cancellation or an uncertain response does not prove rollback. Unresolved status persistence fails the workflow without claiming a terminal business outcome.
+- No protobuf/schema changes, authentication/authorization, outbox, background reconciliation, sanctions processing, human review, account creation, notifications, or expiration timers.
+
+### Verification
+
+- Workflow, Activity, and client tests passed during implementation and after workflow refactoring. The full ordinary suite, vet, workflowcheck, Buf lint, build, and diff checks passed during implementation; this does not establish live end-to-end workflow/RPC coverage.
+- The attempted local race run was blocked by the default C compiler lacking 64-bit support. Legacy history replay coverage was explicitly removed during review.
+- This release-documentation update changes only VERSION, README.md, and CHANGELOG. Application tests were not rerun for these prose/version edits.
+
 ## [0.15.0] - 2026-11-30
 
 Internal Application APIs (PR 13).

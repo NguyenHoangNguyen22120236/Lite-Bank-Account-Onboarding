@@ -5,7 +5,8 @@ first, then uses the caller context capped at three seconds to ensure startup.
 There is no application retry loop, outbox, dispatcher, delivery table, or
 background recovery. Retry failed or uncertain startup with the same request_id.
 PR 10 adds TermsAccepted delivery after commit; PR 11 adds IdentitySubmitted. Updates,
-Activities, and expiration below remain future work.
+later Activities, and expiration below remain future work. PR 14 adds identity
+verification and conditional status persistence Activities.
 
 ## Outcome rules
 
@@ -15,10 +16,34 @@ before any terminal classification. FAILED_TECHNICAL is terminal, not resumable.
 Never automatically restart a terminal application or configure workflow execution
 retries that repeat the lifecycle. A new customer attempt needs a new request_id.
 
-Use bounded Activity retries with backoff and explicit timeouts. Exact intervals,
-attempt limits, total processing budgets, delivery alert thresholds, and review
-overdue thresholds remain decisions for implementation. No numeric SDK defaults
-are asserted here. Startup has a bounded deadline and remains tied to the original request.
+PR 14 sets both Activities to a 10-second StartToCloseTimeout and 60-second
+ScheduleToCloseTimeout. Temporal retries at a 1-second initial interval, 2.0
+backoff coefficient, 10-second maximum interval, and 3 maximum attempts. The total
+budget includes queueing and attempts; each verification attempt includes both
+identity lookup and verification RPCs. Delivery alert and review overdue thresholds
+remain future decisions. Startup remains tied to the original request.
+
+Unavailable, ResourceExhausted, DeadlineExceeded, Internal and unknown transport
+errors retry within this budget. InvalidArgument, NotFound, AlreadyExists,
+FailedPrecondition, Unauthenticated, PermissionDenied and Unimplemented are
+nonretryable reconciliation/configuration failures. Missing identity or inconsistent
+successful responses are nonretryable. Cancellation propagates without terminal
+classification. Business verified=false is a successful result, never a retry error.
+
+After exhausted transient verification retries or an Activity timeout, PR 14 may
+conditionally persist FAILED_TECHNICAL from pending verification: verification is
+read-only and has no persisted external side effect. Other nonretryable failures
+fail the workflow for reconciliation without a terminal business write. Confirmed
+technical-failure persistence still ends the workflow with a sanitized failure.
+
+Status persistence is separate from verification. Every retry uses the identical
+application ID, expected status, target status and rejection metadata. Retrying a
+lost response therefore cannot repeat completed verification or overwrite newer
+state. Exhausted or conflicting status persistence fails the workflow with
+StatusPersistenceUnresolved; the database outcome remains unconfirmed. Never
+replace an uncertain rejection/screening write with FAILED_TECHNICAL. Failure to
+persist FAILED_TECHNICAL also remains unresolved. Recovery is operational; no
+automatic reconciliation, reset, or closed-workflow restart is introduced.
 A committed application remains even if startup or the response fails.
 
 ## Operation-specific handling
@@ -60,8 +85,8 @@ after an unsuccessful closure is returned unchanged. Terminal replays skip Tempo
 No durable startup marker is persisted. Deduplication depends on retained Temporal
 history for nonterminal records: missing history needs operational reconciliation
 before retry. Terminal database state blocks ordinary terminal replay. A stale
-in-flight start cannot be atomic with a concurrent terminal write; PR 09 introduces
-no workflow business writer and later writers must account for this boundary.
+in-flight start cannot be atomic with a concurrent terminal write. PR 14 business
+writes use conditional status transitions and do not change startup deduplication.
 
 ## Customer-action delivery (PR 10 terms, PR 11 identity)
 
@@ -87,7 +112,7 @@ The Signal name supplies type; version=1 and deterministic event_id accompany
 application_id and term_id as a committed composite reference (see architecture.md).
 Early delivery is buffered. The terms wait returns after the first valid event;
 later duplicates remain buffered without repeating that step. The workflow waits
-for IdentitySubmitted next, then remains waiting without processing business Activities.
+for IdentitySubmitted next, then runs PR 14 identity processing once both gates pass.
 
 SubmitIdentity follows the same delivery policy using IdentitySubmittedSignaler
 after successful WithinTx. Exact nonterminal replay resends without business
@@ -122,7 +147,7 @@ to prevent it. Stable facts and workflow guards must tolerate that stale message
 
 VerifyIdentity itself still makes one provider call with caller context and no
 retry loop. It does not persist results or reject applications. Its immutable
-fixture provider has no network I/O. Future caller Activities own retry behavior.
+fixture provider has no network I/O. PR 14 caller Activities own retry behavior.
 Sanitize errors and never place customer data or credentials in logs/alerts.
 
 ## Terminal persistence and recovery
@@ -145,9 +170,11 @@ callers must exhaust appropriate retries before classification. Reconciliation
 for uncertain account side effects remains a later dedicated capability.
 
 COMPLETED, REJECTED, FAILED_TECHNICAL, and proposed EXPIRED are terminal.
-Normal workflow closure follows required persistence and completion of active
-Update handlers. If Main BE is unavailable, preserve the recoverable workflow task/
-Activity state or alert recovery rather than claiming terminal persistence succeeded.
+Successful workflow closure follows required persistence and, in future review,
+completion of active Update handlers. PR 14 fails the workflow for operational
+reconciliation when bounded status persistence cannot be confirmed; it never
+claims terminal persistence succeeded. Cancellation can race an in-flight RPC;
+it does not prove a status write rolled back.
 Reconciliation of abnormal closure must survive process restarts and cannot rely
 on a request goroutine. Existing terminal records prevent recreation after
 Temporal execution history retention expires.

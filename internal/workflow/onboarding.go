@@ -2,9 +2,14 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
+	"time"
 
+	pb "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/workflow/activities"
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/temporal"
 	temporalworkflow "go.temporal.io/sdk/workflow"
 )
 
@@ -53,7 +58,7 @@ func NewTermsAcceptedSignal(applicationID, termID string) TermsAcceptedSignal {
 	}
 }
 
-// OnboardingWorkflow records terms and identity, then waits for future business Activities.
+// OnboardingWorkflow verifies committed identity after both customer actions.
 func OnboardingWorkflow(ctx temporalworkflow.Context, applicationID string) error {
 	logger := temporalworkflow.GetLogger(ctx)
 	logger.Info("Onboarding workflow started; waiting for terms", "application_id", applicationID)
@@ -64,8 +69,91 @@ func OnboardingWorkflow(ctx temporalworkflow.Context, applicationID string) erro
 	if err := awaitIdentitySubmitted(ctx, applicationID); err != nil {
 		return err
 	}
-	logger.Info("Identity signal consumed; waiting for future processing", "application_id", applicationID)
+	activityCtx := temporalworkflow.WithActivityOptions(ctx, temporalworkflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Second, ScheduleToCloseTimeout: 60 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval: time.Second, BackoffCoefficient: 2,
+			MaximumInterval: 10 * time.Second, MaximumAttempts: 3,
+		},
+	})
+	verified, err := verifyAndPersistIdentity(activityCtx, applicationID)
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return nil
+	}
+	logger.Info("Pending sanctions screening; waiting for future processing", "application_id", applicationID)
 	return temporalworkflow.Await(ctx, func() bool { return false })
+}
+
+// Verification and persistence remain separate Activities so a persistence
+// retry cannot repeat completed verification.
+func verifyAndPersistIdentity(ctx temporalworkflow.Context, applicationID string) (bool, error) {
+	temporalworkflow.GetLogger(ctx).Info("Verifying committed identity", "application_id", applicationID)
+	var verified bool
+	verificationErr := temporalworkflow.ExecuteActivity(ctx, activities.VerifyIdentityName, applicationID).Get(ctx, &verified)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if temporal.IsCanceledError(verificationErr) {
+		return false, verificationErr
+	}
+	command := &pb.UpdateApplicationStatusRequest{
+		ApplicationId:  applicationID,
+		ExpectedStatus: pb.ApplicationStatus_APPLICATION_STATUS_PENDING_IDENTITY_VERIFICATION,
+		NewStatus:      pb.ApplicationStatus_APPLICATION_STATUS_PENDING_SANCTIONS_SCREENING,
+	}
+	if verificationErr != nil {
+		if !verificationRetriesExhausted(verificationErr) {
+			return false, temporal.NewNonRetryableApplicationError("identity verification requires reconciliation", "VerificationReconciliation", nil)
+		}
+		// Verification is read-only; no downstream side effect needs reconciliation.
+		// Main BE still rejects this write if authoritative state has progressed.
+		command.NewStatus = pb.ApplicationStatus_APPLICATION_STATUS_FAILED_TECHNICAL
+	} else if !verified {
+		command.NewStatus = pb.ApplicationStatus_APPLICATION_STATUS_REJECTED
+		command.RejectedAtStep = pb.RejectedAtStep_REJECTED_AT_STEP_IDENTITY_VERIFICATION.Enum()
+	}
+	if err := persistIdentityStatus(ctx, command); err != nil {
+		return false, err
+	}
+	if verificationErr != nil {
+		return false, temporal.NewNonRetryableApplicationError("identity verification retries exhausted; technical failure persisted", "VerificationFailedTechnical", nil)
+	}
+	return verified, nil
+}
+
+func persistIdentityStatus(ctx temporalworkflow.Context, command *pb.UpdateApplicationStatusRequest) error {
+	persistenceErr := temporalworkflow.ExecuteActivity(ctx, activities.UpdateApplicationStatusName, command).Get(ctx, nil)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if temporal.IsCanceledError(persistenceErr) {
+		return persistenceErr
+	}
+	if persistenceErr != nil {
+		// The write may have committed. Never switch targets or repeat verification.
+		return temporal.NewNonRetryableApplicationError("application status persistence unresolved; reconciliation required", "StatusPersistenceUnresolved", nil)
+	}
+	return nil
+}
+
+func verificationRetriesExhausted(err error) bool {
+	var timeout *temporal.TimeoutError
+	if errors.As(err, &timeout) {
+		return true
+	}
+	var failure *temporal.ApplicationError
+	if !errors.As(err, &failure) || failure.NonRetryable() {
+		return false
+	}
+	switch failure.Type() {
+	case "RPCUnavailable", "RPCResourceExhausted", "RPCDeadlineExceeded", "RPCInternal", "RPCUnknown":
+		return true
+	default:
+		return false
+	}
 }
 
 func awaitIdentitySubmitted(ctx temporalworkflow.Context, applicationID string) error {

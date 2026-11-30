@@ -6,6 +6,11 @@ pkgname: "{{.SrcPackageName}}"
 structname: "Mock{{.InterfaceName}}"
 
 packages:
+  github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/workflow/activities:
+    interfaces:
+      IdentityReader:
+      IdentityVerifier:
+      StatusUpdater:
   github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/repository/postgres:
     interfaces:
       TransactorDB:

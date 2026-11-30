@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,6 +15,9 @@ import (
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/platform/logging"
 	platformtemporal "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/platform/temporal"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/workflow"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/workflow/activities"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/workflow/clients"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/worker"
 	temporalworkflow "go.temporal.io/sdk/workflow"
 )
@@ -31,6 +37,23 @@ func run() error {
 		return err
 	}
 	slog.Debug("Initializing Temporal worker")
+	applicationURL, err := serviceURL("APPLICATION_SERVICE_URL", "http://localhost:8080")
+	if err != nil {
+		return err
+	}
+	thirdPartyURL, err := serviceURL("THIRD_PARTY_SERVICE_URL", "http://localhost:8081")
+	if err != nil {
+		return err
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP2(true)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: protocols}
+	defer transport.CloseIdleConnections()
+	httpClient := &http.Client{Transport: transport}
+	application := clients.NewApplication(httpClient, applicationURL)
+	thirdParty := clients.NewThirdParty(httpClient, thirdPartyURL)
+	activityHandlers := activities.New(application, thirdParty, application)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg := platformtemporal.FromEnv()
@@ -43,6 +66,8 @@ func run() error {
 	defer c.Close()
 	w := worker.New(c, cfg.TaskQueue, worker.Options{WorkerStopTimeout: 10 * time.Second})
 	w.RegisterWorkflowWithOptions(workflow.OnboardingWorkflow, temporalworkflow.RegisterOptions{Name: workflow.Name})
+	w.RegisterActivityWithOptions(activityHandlers.VerifyIdentityActivity, activity.RegisterOptions{Name: activities.VerifyIdentityName})
+	w.RegisterActivityWithOptions(activityHandlers.UpdateApplicationStatusActivity, activity.RegisterOptions{Name: activities.UpdateApplicationStatusName})
 	if err := w.Start(); err != nil {
 		return err
 	}
@@ -51,4 +76,16 @@ func run() error {
 	<-ctx.Done()
 	slog.Info("Shutting down onboarding worker")
 	return nil
+}
+
+func serviceURL(key, fallback string) (string, error) {
+	address := os.Getenv(key)
+	if address == "" {
+		address = fallback
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New(key + " must be an HTTP(S) service URL without credentials, query or fragment")
+	}
+	return address, nil
 }

@@ -2,9 +2,9 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.15.0** — Internal application status updates and persisted identity lookup (PR 13). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.16.0** — Identity verification Activities and workflow orchestration (PR 14). See [CHANGELOG](CHANGELOG) for release details.
 
-The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity and remains durably waiting. Updates, business Activities, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
+The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. Verified applications wait durably at pending sanctions; identity mismatch completes after persisted rejection. Updates, sanctions processing, expiration, and account processing remain deferred. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
 ## Current Structure
 
@@ -27,7 +27,7 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |   |-- platform/postgres/         # Reusable pgxpool connection lifecycle helper
 |   |-- platform/temporal/         # Shared Temporal configuration and client lifecycle
 |   |-- account/                  # Domain, handler, service, and repository placeholders
-|   |-- workflow/                 # Durable waiting workflow; business activities remain placeholders
+|   |-- workflow/                 # Signal gates, identity verification/status Activities, and internal gRPC clients
 |   |-- application/
 |   |   |-- domain/                # Application aggregate, identity, statuses, and domain rules
 |   |   |-- handler/               # One ConnectRPC Handler; methods/interfaces split by use case
@@ -103,8 +103,8 @@ Implemented application APIs:
 
 Main BE supports HTTP/1 and unencrypted HTTP/2 (h2c) on port `8080`. Internal
 gRPC clients use `connect.WithGRPC()` with an HTTP/2 transport. Authentication and
-authorization remain out of scope. These internal APIs do not add Activities or
-advance the current waiting workflow automatically. ReviewApplication and public
+authorization remain out of scope. PR 14 Activities call these APIs after both
+customer Signals are consumed. ReviewApplication and public
 GetApplication remain unimplemented.
 
 PR 07 implements **ThirdPartyService.VerifyIdentity** over gRPC/HTTP/2 on port `8081` using a
@@ -114,8 +114,8 @@ or mismatches return `verified=false`. Phone and email do not affect matching.
 Input receives structural validation; age/current expiry eligibility stays in
 Main BE. Technical errors return sanitized RPC errors, without retries or database
 writes. See API 4 in the [API documentation](api/api-design/api-docs.md) for the
-complete rules and request example. ScreenSanctions and Temporal business
-activities remain deferred.
+complete rules and request example. PR 14 calls VerifyIdentity from a Temporal
+Activity; ScreenSanctions and subsequent business Activities remain deferred.
 
 ## Design Documentation
 
@@ -257,6 +257,15 @@ conditional-write guards, rollback, concurrent identical/competing updates, stal
 request preservation, and identity reads through both pool and transaction contexts.
 No new handler or interceptor tests are included.
 
+PR 14 adds Activity unit tests using Mockery-generated consumer ports and client
+unit tests using an in-memory HTTP transport. These cover verification results,
+missing responses, status acknowledgment validation, context propagation, and
+sanitized errors. Temporal SDK tests cover prerequisite gates, Activity options,
+retry counts/backoff, business rejection, technical failure, cancellation, and
+identical persistence retries without repeating completed verification. A workflow
+interceptor observes scheduling options because the SDK test server omits the
+retry policy from Activity Info. No new live RPC or Temporal tests are added.
+
 ### Verify infrastructure
 
 ```sh
@@ -281,6 +290,13 @@ Both read `TEMPORAL_ADDRESS` (default `localhost:7233`), `TEMPORAL_NAMESPACE`
 (`default`), and `TEMPORAL_TASK_QUEUE` (`bank-onboarding`) from the environment or
 root `.env`. Temporal SDK v1.51.0 and API v1.64.3 are pinned. Client connection
 setup has a ten-second deadline and fails process startup if unavailable.
+
+The worker also reads `APPLICATION_SERVICE_URL` (default `http://localhost:8080`)
+and `THIRD_PARTY_SERVICE_URL` (default `http://localhost:8081`). It shares one HTTP
+client/transport between the generated ConnectRPC clients, selects gRPC mode, and
+supports local h2c and HTTPS over HTTP/2. Start the Third-party service alongside
+Main BE and the worker for identity processing. Stopping a worker process leaves
+Workflow executions stored in Temporal; another polling worker can continue them.
 
 After the existing infrastructure is healthy, run these in separate terminals:
 
@@ -325,12 +341,27 @@ writes; terminal replay skips delivery. Committed identity/status remain saved.
 The worker consumes the first valid terms event, then the first valid identity
 event. Early identity delivery is buffered until terms are consumed. Invalid events
 are ignored; later duplicates remain buffered without repeating completed steps.
-The workflow supports cancellation at each waiting stage and remains waiting after
-identity. Updates, business Activities, and expiration timers remain deferred.
-Historical replay tests are outside PR 11 scope. Compatibility has not
-been verified against deployed histories; verify it before rolling out to existing
-executions. PR 13 adds the identity-read protobuf contract and restricted status API;
-it makes no workflow or database migration changes.
+After both gates, VerifyIdentityActivity retrieves persisted identity through
+GetApplicationIdentity and calls ThirdPartyService.VerifyIdentity in the same
+attempt. Only application_id enters the Activity and only the verification boolean
+returns to the workflow; identity stays out of workflow history, logs, and failures.
+A separate UpdateApplicationStatusActivity persists pending verification to pending
+sanctions when verified, or REJECTED with IDENTITY_VERIFICATION when not verified.
+Rejection completes successfully after persistence; pending sanctions waits durably.
+
+Both Activities inherit the workflow's shared options: 10 seconds per attempt,
+60 seconds overall including queueing/retries, and up to 3 attempts with a 1-second
+initial interval, 2.0 backoff, and 10-second maximum interval. Business rejection
+does not retry. Nonretryable data/configuration failures require reconciliation;
+exhausted transient verification failures or timeouts may conditionally persist
+FAILED_TECHNICAL before failing the workflow. Every status retry keeps the same
+command. Unresolved persistence fails the workflow without claiming a committed
+outcome or switching to another target. Cancellation never proves rollback.
+
+The developer confirmed old PR 13 executions were terminated. PR 14 has no legacy
+version branch or history migration; replay/reset of those old histories is outside
+the rollout scope. Updates, sanctions processing, human review, account creation,
+notifications, and expiration remain deferred. No schema or protobuf changes are added.
 
 Install dependencies:
 
@@ -394,7 +425,7 @@ curl -fsS http://localhost:8080/health; printf '\n'
 curl --http2-prior-knowledge -fsS http://localhost:8081/health; printf '\n'
 ```
 
-Expected responses are `application service healthy` and `third-party service healthy`. These checks confirm that the HTTP servers are running; the workflow currently waits durably without business activities. Stop each server with `Ctrl+C` in its terminal.
+Expected responses are `application service healthy` and `third-party service healthy`. These checks confirm that the HTTP servers are running; they do not verify Temporal identity processing. Stop each server with `Ctrl+C` in its terminal.
 
 The third-party check requires a curl build with HTTP/2 support; ordinary HTTP/1
 requests will fail. On PowerShell, use `curl.exe` to avoid the `curl` alias.
@@ -432,7 +463,7 @@ The event encoding and workflow behavior are unchanged. Static analysis suppleme
 workflow tests; it does not prove historical replay compatibility.
 
 Tests use Testify assertions and Mockery-generated mocks for application service
-dependencies, Temporal startup and signal client interfaces, PostgreSQL database
+dependencies, Activity identity-reader/verifier/status-updater ports, Temporal startup and signal client interfaces, PostgreSQL database
 interfaces, and pgx transaction/row interfaces. Startup adapter unit tests use
 `MockClient` with explicit call expectations; the live Temporal integration test
 retains a recording wrapper around the real SDK client to compare returned run IDs.
@@ -459,7 +490,7 @@ stale paths in the report. The coverage profile is gitignored. The configured
 package list excludes handlers and Temporal adapters/workflows, so this is not
 a whole-repository coverage report.
 
-All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow that consumes terms then identity and remains waiting. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, and GetApplicationIdentity with PostgreSQL persistence; ReviewApplication and GetApplication return Unimplemented. Third-party implements VerifyIdentity using an injected mock provider; ScreenSanctions returns Unimplemented. PR 09 startup, PR 10 terms signaling, PR 11 identity signaling, and PR 13 internal application APIs are implemented; business Activities remain deferred.
+All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow plus identity verification and status persistence Activities. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, and GetApplicationIdentity with PostgreSQL persistence; ReviewApplication and GetApplication return Unimplemented. Third-party implements VerifyIdentity using an injected mock provider; ScreenSanctions returns Unimplemented. PR 09 startup, PR 10 terms signaling, PR 11 identity signaling, PR 13 internal application APIs, and PR 14 identity processing are implemented; later business Activities remain deferred.
 
 GitHub Actions checks protobuf lint and generation consistency, Go formatting, static analysis, workflow determinism, migration-file validation, race-enabled tests, and builds on pull requests and pushes to `main`. Each verification job starts a PostgreSQL `postgres:17.12` service container with a disposable `onboarding_test` database and a readiness health check. CI sets `TEST_DATABASE_URL` with fixed test-only credentials and applies the existing migrations through Goose. It also starts a disposable `temporalio/temporal:1.10.1` development server, waits for its cluster health check, and sets `TEST_TEMPORAL_ADDRESS=localhost:7233` and `TEST_TEMPORAL_NAMESPACE=default`. A failed Temporal startup fails the job; container logs are printed and the container is removed during cleanup. CI runs `go test -race -count=1 -v ./...` so unit, PostgreSQL integration, and live Temporal integration tests run without cached results and appear in the logs. No local `.env`, Docker Compose stack, or worker is required by this job. The live Temporal test verifies that duplicate startup requests reuse the same running workflow and run ID. Pool unit tests cover invalid DSNs and credential redaction; Application tests cover domain validation, repository error classification, round-trips, duplicate request IDs, and concurrent inserts. Startup tests also cover Temporal options, deadline propagation, duplicate classification, safe retries, terminal replay, and startup without business-state writes. Workflow unit tests exercise terms and identity consumption through the Temporal SDK test environment. Historical replay and live end-to-end signaling remain unverified.
 
