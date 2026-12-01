@@ -26,7 +26,7 @@ func TestUpdateApplicationStatusActivityForwardsExactCommand(t *testing.T) {
 			}
 			updater.EXPECT().UpdateApplicationStatus(ctx, command).Return(nil).Once()
 
-			err := New(NewMockIdentityReader(t), NewMockIdentityVerifier(t), updater).UpdateApplicationStatusActivity(ctx, command)
+			err := New(NewMockIdentityReader(t), NewMockIdentityVerifier(t), NewMockSanctionsScreener(t), updater).UpdateApplicationStatusActivity(ctx, command)
 
 			require.NoError(t, err)
 		})
@@ -47,7 +47,7 @@ func TestUpdateApplicationStatusActivitySanitizesFailures(t *testing.T) {
 			updater.EXPECT().UpdateApplicationStatus(mock.Anything, mock.Anything).
 				Return(connect.NewError(tc.code, errors.New("synthetic-private-id"))).Once()
 
-			err := New(NewMockIdentityReader(t), NewMockIdentityVerifier(t), updater).
+			err := New(NewMockIdentityReader(t), NewMockIdentityVerifier(t), NewMockSanctionsScreener(t), updater).
 				UpdateApplicationStatusActivity(context.Background(), &onboardingv1.UpdateApplicationStatusRequest{})
 
 			var appErr *temporal.ApplicationError
@@ -68,7 +68,7 @@ func TestUpdateApplicationStatusActivityPropagatesCancellation(t *testing.T) {
 		return context.Canceled
 	}).Once()
 
-	err := New(NewMockIdentityReader(t), NewMockIdentityVerifier(t), updater).
+	err := New(NewMockIdentityReader(t), NewMockIdentityVerifier(t), NewMockSanctionsScreener(t), updater).
 		UpdateApplicationStatusActivity(ctx, &onboardingv1.UpdateApplicationStatusRequest{})
 
 	require.True(t, errors.Is(err, context.Canceled) || temporal.IsCanceledError(err))

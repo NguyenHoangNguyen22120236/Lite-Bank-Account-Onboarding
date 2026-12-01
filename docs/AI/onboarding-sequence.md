@@ -5,8 +5,9 @@ Startup is implemented in PR 09; PR 10 adds TermsAccepted delivery and consumpti
 PR 11 adds IdentitySubmitted delivery and consumption. Updates, later Activities, and
 expiry remain staged. These internal messages are not new protobuf declarations.
 PR 14 consumes terms then identity, verifies identity, and persists the result.
-Pending sanctions waits durably; identity rejection completes successfully after
-persistence. No sanctions processing or notification is scheduled in this PR.
+PR 16 screens sanctions after confirmed pending-sanctions persistence, separately
+persists APPROVED or PENDING_HUMAN_REVIEW, and waits durably. Identity rejection
+completes successfully after persistence. Notification remains future work.
 Diagrams show the full target; deadlines and later processing are future work.
 See architecture.md and retry-policy.md for ownership and recovery.
 
@@ -86,20 +87,29 @@ sequenceDiagram
     else Verified
         W->>A: UpdateApplicationStatusActivity: persist pending sanctions
         A->>Main: Conditional transition
-        Note over W: PR 14 waits here; subsequent steps are future work
-        W->>A: Screen sanctions (future)
-        A->>Third: ScreenSanctions
+        Main-->>A: Confirm pending sanctions
+        A-->>W: Persistence confirmed
+        W->>A: ScreenSanctionsActivity(application_id)
+        A->>Main: GetApplicationIdentity(application_id)
+        Main-->>A: Persisted IdentityInfo
+        A->>Third: ScreenSanctions(identity retained inside Activity)
         Third-->>A: clear
+        A-->>W: clear only
         alt Clear
             W->>A: Persist APPROVED
             A->>Main: Conditional approval
+            Main-->>A: Confirm APPROVED
+            A-->>W: Persistence confirmed
+            Note over W: PR 16 waits durably; account creation is future work
         else Match
             W->>A: Persist PENDING_HUMAN_REVIEW
             A->>Main: Conditional transition
-            Note over W: Continue through human review sequence
+            Main-->>A: Confirm PENDING_HUMAN_REVIEW
+            A-->>W: Persistence confirmed
+            Note over W: PR 16 waits durably; human review is future work
         end
     end
-    opt Approved by automation or human review
+    opt Future: approved by automation or human review
         W->>A: Persist PENDING_ACCOUNT_CREATION
         A->>Main: Conditional transition
         W->>A: Create account
@@ -108,7 +118,7 @@ sequenceDiagram
         W->>A: Persist completion and account association (future capability)
         A->>Main: Commit COMPLETED
     end
-    W->>A: Notify persisted completion or rejection
+    W->>A: Notify persisted completion or rejection (future)
     A->>Notify: Stable notification identity
     Note over W: Close after required persistence and bounded notification handling
 ```

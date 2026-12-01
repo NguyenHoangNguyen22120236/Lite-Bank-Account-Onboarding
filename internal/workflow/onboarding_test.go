@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
@@ -247,8 +248,10 @@ func TestOnboardingRemainsWaitingAndSupportsCancellation(t *testing.T) {
 			if tc.identitySubmitted {
 				env.RegisterActivityWithOptions(func(context.Context, string) (bool, error) { return true, nil }, activity.RegisterOptions{Name: "VerifyIdentityActivity"})
 				env.RegisterActivityWithOptions(func(context.Context, *onboardingv1.UpdateApplicationStatusRequest) error { return nil }, activity.RegisterOptions{Name: "UpdateApplicationStatusActivity"})
+				env.RegisterActivityWithOptions(func(context.Context, string) (bool, error) { return true, nil }, activity.RegisterOptions{Name: "ScreenSanctionsActivity"})
 				env.OnActivity("VerifyIdentityActivity", mock.Anything, id).Return(true, nil).Once()
-				env.OnActivity("UpdateApplicationStatusActivity", mock.Anything, mock.Anything).Return(nil).Once()
+				env.OnActivity("UpdateApplicationStatusActivity", mock.Anything, mock.Anything).Return(nil).Twice()
+				env.OnActivity("ScreenSanctionsActivity", mock.Anything, id).Return(true, nil).Once()
 				env.RegisterDelayedCallback(func() { env.SignalWorkflow("IdentitySubmitted", identityEvent(t, id)) }, time.Hour)
 			}
 			env.RegisterDelayedCallback(func() {
@@ -300,7 +303,7 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetTestTimeout(5 * time.Second)
 			id := uuid.NewString()
-			var verificationCalls, statusCalls int
+			var verificationCalls, statusCalls, screeningCalls, outcomeCalls int
 			var verificationTimes, statusTimes []time.Time
 			checkPolicy := func(info temporalworkflow.ActivityOptions) {
 				assert.Equal(t, 10*time.Second, info.StartToCloseTimeout)
@@ -323,6 +326,13 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 				return tc.verified, nil
 			}, activity.RegisterOptions{Name: "VerifyIdentityActivity"})
 			env.RegisterActivityWithOptions(func(ctx context.Context, input *onboardingv1.UpdateApplicationStatusRequest) error {
+				if input.ExpectedStatus == screening {
+					outcomeCalls++
+					assert.Equal(t, id, input.ApplicationId)
+					assert.Equal(t, onboardingv1.ApplicationStatus_APPLICATION_STATUS_APPROVED, input.NewStatus)
+					assert.Nil(t, input.RejectedAtStep)
+					return nil
+				}
 				statusCalls++
 				statusTimes = append(statusTimes, env.Now())
 				assert.Equal(t, id, input.ApplicationId)
@@ -340,6 +350,13 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 				}
 				return nil
 			}, activity.RegisterOptions{Name: "UpdateApplicationStatusActivity"})
+			env.RegisterActivityWithOptions(func(_ context.Context, input string) (bool, error) {
+				screeningCalls++
+				assert.Equal(t, id, input)
+				assert.True(t, tc.wait, "identity failure or rejection must not screen sanctions")
+				assert.Equal(t, tc.statusCalls, statusCalls, "pending sanctions must be confirmed first")
+				return true, nil
+			}, activity.RegisterOptions{Name: "ScreenSanctionsActivity"})
 			// Early identity and duplicates must not bypass terms or repeat processing.
 			env.RegisterDelayedCallback(func() {
 				env.SignalWorkflow(IdentitySubmitted, identityEvent(t, id))
@@ -362,6 +379,13 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 			env.ExecuteWorkflow(OnboardingWorkflow, id)
 
 			require.Equal(t, tc.verifyCalls, verificationCalls)
+			if tc.wait {
+				require.Equal(t, 1, screeningCalls)
+				require.Equal(t, 1, outcomeCalls)
+			} else {
+				require.Zero(t, screeningCalls)
+				require.Zero(t, outcomeCalls)
+			}
 			require.Equal(t, tc.statusCalls, statusCalls)
 			if tc.wait {
 				require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
@@ -408,4 +432,151 @@ func TestOnboardingCancellationDuringVerification(t *testing.T) {
 
 	require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
 	require.True(t, started, "cancellation must exercise an executing Activity")
+}
+
+func TestOnboardingSanctionsOutcomesAndFailures(t *testing.T) {
+	screening := onboardingv1.ApplicationStatus_APPLICATION_STATUS_PENDING_SANCTIONS_SCREENING
+	approved := onboardingv1.ApplicationStatus_APPLICATION_STATUS_APPROVED
+	review := onboardingv1.ApplicationStatus_APPLICATION_STATUS_PENDING_HUMAN_REVIEW
+	failed := onboardingv1.ApplicationStatus_APPLICATION_STATUS_FAILED_TECHNICAL
+	transient := temporal.NewApplicationError("screening unavailable", "RPCUnavailable")
+	conflict := temporal.NewNonRetryableApplicationError("newer state", "RPCFailedPrecondition", nil)
+	for _, tc := range []struct {
+		name           string
+		clear          bool
+		screenFailures int
+		screenError    error
+		statusFailures int
+		statusError    error
+		target         onboardingv1.ApplicationStatus
+		screenCalls    int
+		statusCalls    int
+		failureType    string
+		canceled       bool
+	}{
+		{name: "clear persists approval and waits", clear: true, target: approved, screenCalls: 1, statusCalls: 1},
+		{name: "match persists review and waits", target: review, screenCalls: 1, statusCalls: 1},
+		{name: "transient screening recovers", clear: true, screenFailures: 1, screenError: transient, target: approved, screenCalls: 2, statusCalls: 1},
+		{name: "screening exhausted persists technical failure", screenFailures: 3, screenError: transient, target: failed, screenCalls: 3, statusCalls: 1, failureType: "SanctionsFailedTechnical"},
+		{name: "screening timeout persists technical failure", screenFailures: 3, screenError: temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil), target: failed, screenCalls: 3, statusCalls: 1, failureType: "SanctionsFailedTechnical"},
+		{name: "nonretryable screening requires reconciliation", screenFailures: 1, screenError: conflict, screenCalls: 1, failureType: "SanctionsReconciliation"},
+		{name: "canceled screening does not write", screenFailures: 1, screenError: temporal.NewCanceledError(), screenCalls: 1, canceled: true},
+		{name: "lost approval response retries same command", clear: true, statusFailures: 1, statusError: transient, target: approved, screenCalls: 1, statusCalls: 2},
+		{name: "lost review response retries same command", statusFailures: 1, statusError: transient, target: review, screenCalls: 1, statusCalls: 2},
+		{name: "status exhaustion never switches target", clear: true, statusFailures: 3, statusError: transient, target: approved, screenCalls: 1, statusCalls: 3, failureType: "StatusPersistenceUnresolved"},
+		{name: "newer state is preserved", statusFailures: 1, statusError: conflict, target: review, screenCalls: 1, statusCalls: 1, failureType: "StatusPersistenceUnresolved"},
+		{name: "technical failure persistence unresolved", screenFailures: 3, screenError: transient, statusFailures: 3, statusError: transient, target: failed, screenCalls: 3, statusCalls: 3, failureType: "StatusPersistenceUnresolved"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.SetTestTimeout(5 * time.Second)
+			id := uuid.NewString()
+			var verifyCalls, gateCalls, screenCalls, statusCalls int
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{&schedulingObserver{check: func(options temporalworkflow.ActivityOptions) {
+				assert.Equal(t, 10*time.Second, options.StartToCloseTimeout)
+				assert.Equal(t, 60*time.Second, options.ScheduleToCloseTimeout)
+				if assert.NotNil(t, options.RetryPolicy) {
+					assert.EqualValues(t, 3, options.RetryPolicy.MaximumAttempts)
+					assert.Equal(t, time.Second, options.RetryPolicy.InitialInterval)
+					assert.Equal(t, 2.0, options.RetryPolicy.BackoffCoefficient)
+					assert.Equal(t, 10*time.Second, options.RetryPolicy.MaximumInterval)
+				}
+			}}}})
+			env.RegisterActivityWithOptions(func(_ context.Context, input string) (bool, error) {
+				verifyCalls++
+				assert.Equal(t, id, input)
+				return true, nil
+			}, activity.RegisterOptions{Name: "VerifyIdentityActivity"})
+			env.RegisterActivityWithOptions(func(_ context.Context, input string) (bool, error) {
+				screenCalls++
+				assert.Equal(t, 1, gateCalls, "screen only after confirmed pending-sanctions persistence")
+				assert.Equal(t, id, input)
+				if screenCalls <= tc.screenFailures {
+					return false, tc.screenError
+				}
+				return tc.clear, nil
+			}, activity.RegisterOptions{Name: "ScreenSanctionsActivity"})
+			env.RegisterActivityWithOptions(func(_ context.Context, command *onboardingv1.UpdateApplicationStatusRequest) error {
+				assert.Equal(t, id, command.ApplicationId)
+				assert.Nil(t, command.RejectedAtStep)
+				if command.ExpectedStatus == onboardingv1.ApplicationStatus_APPLICATION_STATUS_PENDING_IDENTITY_VERIFICATION {
+					gateCalls++
+					assert.Zero(t, screenCalls)
+					assert.Equal(t, screening, command.NewStatus)
+					return nil
+				}
+				statusCalls++
+				assert.Equal(t, screening, command.ExpectedStatus)
+				assert.Equal(t, tc.target, command.NewStatus, "retry the original command; never substitute technical failure")
+				if statusCalls <= tc.statusFailures {
+					return tc.statusError
+				}
+				return nil
+			}, activity.RegisterOptions{Name: "UpdateApplicationStatusActivity"})
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(TermsAccepted, termsEvent(t, id, "v1"))
+				env.SignalWorkflow(IdentitySubmitted, identityEvent(t, id))
+			}, 0)
+			env.RegisterDelayedCallback(func() {
+				if tc.failureType == "" && !tc.canceled {
+					require.False(t, env.IsWorkflowCompleted(), "successful processing must wait durably")
+				}
+				env.CancelWorkflow()
+			}, time.Minute)
+
+			env.ExecuteWorkflow(OnboardingWorkflow, id)
+
+			require.Equal(t, 1, verifyCalls)
+			require.Equal(t, 1, gateCalls)
+			require.Equal(t, tc.screenCalls, screenCalls)
+			require.Equal(t, tc.statusCalls, statusCalls)
+			if tc.failureType != "" {
+				var failure *temporal.ApplicationError
+				require.ErrorAs(t, env.GetWorkflowError(), &failure)
+				require.Equal(t, tc.failureType, failure.Type())
+				require.True(t, failure.NonRetryable())
+			} else {
+				require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
+			}
+		})
+	}
+}
+
+func TestOnboardingCancellationDuringScreeningDoesNotPersistOutcome(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	id := uuid.NewString()
+	started, statusCalls := false, 0
+	env.RegisterActivityWithOptions(func(context.Context, string) (bool, error) {
+		return true, nil
+	}, activity.RegisterOptions{Name: "VerifyIdentityActivity"})
+	env.RegisterActivityWithOptions(func(_ context.Context, command *onboardingv1.UpdateApplicationStatusRequest) error {
+		statusCalls++
+		assert.Equal(t, onboardingv1.ApplicationStatus_APPLICATION_STATUS_PENDING_IDENTITY_VERIFICATION, command.ExpectedStatus)
+		assert.Equal(t, onboardingv1.ApplicationStatus_APPLICATION_STATUS_PENDING_SANCTIONS_SCREENING, command.NewStatus)
+		return nil
+	}, activity.RegisterOptions{Name: "UpdateApplicationStatusActivity"})
+	env.RegisterActivityWithOptions(func(ctx context.Context, input string) (bool, error) {
+		assert.Equal(t, id, input)
+		<-ctx.Done()
+		return false, ctx.Err()
+	}, activity.RegisterOptions{Name: "ScreenSanctionsActivity"})
+	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+		if info.ActivityType.Name == "ScreenSanctionsActivity" {
+			started = true
+			env.CancelWorkflow()
+		}
+	})
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(TermsAccepted, termsEvent(t, id, "v1"))
+		env.SignalWorkflow(IdentitySubmitted, identityEvent(t, id))
+	}, 0)
+	env.RegisterDelayedCallback(func() { env.CancelWorkflow() }, time.Minute)
+
+	env.ExecuteWorkflow(OnboardingWorkflow, id)
+
+	require.True(t, started, "exercise cancellation of a scheduled screening Activity")
+	require.Equal(t, 1, statusCalls, "cancellation must not request a screening outcome or technical failure")
+	require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
 }
