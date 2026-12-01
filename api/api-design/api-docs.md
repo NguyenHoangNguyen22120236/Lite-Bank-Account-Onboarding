@@ -6,8 +6,10 @@ persists pending terms then ensures startup. PR 10 adds post-commit TermsAccepte
 PR 11 adds post-commit IdentitySubmitted without starting Temporal.
 PR 14 consumes terms then identity, verifies persisted identity, and calls the
 PR 13 restricted UpdateApplicationStatus API in a separate Activity. Verified
-applications wait at pending sanctions; mismatch rejects and completes after
-persistence. Review, GetApplication, sanctions screening, and account processing remain staged.
+applications proceed to PR 16 sanctions screening after pending sanctions is
+confirmed. A separate status Activity persists APPROVED or PENDING_HUMAN_REVIEW,
+then the workflow waits durably. Mismatch rejects and completes after persistence.
+Review, GetApplication, and account processing remain staged.
 
 Customer-action data/status commit through service-owned Transactor.WithinTx.
 Temporal calls happen after commit. No outbox, dispatcher, delivery tables, or
@@ -365,9 +367,18 @@ Example match request (use the existing gRPC client/import configuration):
 Response: `{"clear":false}` (protobuf JSON may omit the default false field).
 The API 4 fixture `000000000001` returns `{"clear":true}` when submitted to
 ScreenSanctions. A match is a successful business result, not automatic rejection.
-This RPC performs no persistence or application status changes. The future
-caller owns human-review routing and retries; sanctions Activity/Workflow
-integration remains deferred to PR 16.
+This RPC performs no persistence or application status changes. PR 16 calls it
+through the existing ThirdParty worker client. ScreenSanctionsActivity receives
+only application_id, retrieves persisted identity and screens within the same
+attempt, and returns only clear. Identity never enters workflow history or logs.
+After confirmed pending-sanctions persistence, the workflow screens, then uses
+UpdateApplicationStatusActivity separately to persist APPROVED for clear=true or
+PENDING_HUMAN_REVIEW for clear=false. Both outcomes wait durably for later PRs.
+Screening shares PR 14 timeout, retry, cancellation, and reconciliation policies;
+eligible exhausted read-only screening failures may conditionally persist
+FAILED_TECHNICAL. Uncertain status persistence never changes targets or claims
+success. See retry-policy.md for failure handling and architecture.md for the
+fresh-executions-only rollout; pre-PR 16 replay/reset is unsupported.
 
 ### API 6 - AccountService
 

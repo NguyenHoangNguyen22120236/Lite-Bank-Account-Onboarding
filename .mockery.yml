@@ -15,6 +15,7 @@ packages:
     interfaces:
       IdentityReader:
       IdentityVerifier:
+      SanctionsScreener:
       StatusUpdater:
   github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/repository/postgres:
     interfaces:

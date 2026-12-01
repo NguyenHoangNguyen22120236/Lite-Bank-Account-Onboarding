@@ -24,7 +24,7 @@ func TestVerifyIdentityActivityReturnsOnlyVerificationResult(t *testing.T) {
 			verify := verifier.EXPECT().VerifyIdentity(ctx, identity).Return(verified, nil).Once()
 			mock.InOrder(read, verify)
 
-			got, err := New(reader, verifier, NewMockStatusUpdater(t)).VerifyIdentityActivity(ctx, "application")
+			got, err := New(reader, verifier, NewMockSanctionsScreener(t), NewMockStatusUpdater(t)).VerifyIdentityActivity(ctx, "application")
 
 			require.NoError(t, err)
 			require.Equal(t, verified, got)
@@ -62,7 +62,7 @@ func TestVerifyIdentityActivitySanitizesFailures(t *testing.T) {
 				verifier.EXPECT().VerifyIdentity(mock.Anything, identity).Return(true, tc.cause).Once()
 			}
 
-			got, err := New(reader, verifier, NewMockStatusUpdater(t)).VerifyIdentityActivity(context.Background(), "application")
+			got, err := New(reader, verifier, NewMockSanctionsScreener(t), NewMockStatusUpdater(t)).VerifyIdentityActivity(context.Background(), "application")
 
 			require.False(t, got, "a failed RPC must never become a business result")
 			var appErr *temporal.ApplicationError
@@ -78,7 +78,7 @@ func TestVerifyIdentityActivityRejectsMissingIdentity(t *testing.T) {
 	reader, verifier := NewMockIdentityReader(t), NewMockIdentityVerifier(t)
 	reader.EXPECT().GetApplicationIdentity(mock.Anything, "application").Return(nil, nil).Once()
 
-	got, err := New(reader, verifier, NewMockStatusUpdater(t)).VerifyIdentityActivity(context.Background(), "application")
+	got, err := New(reader, verifier, NewMockSanctionsScreener(t), NewMockStatusUpdater(t)).VerifyIdentityActivity(context.Background(), "application")
 
 	require.False(t, got)
 	var appErr *temporal.ApplicationError
@@ -94,7 +94,7 @@ func TestVerifyIdentityActivityPropagatesCancellation(t *testing.T) {
 		return nil, context.Canceled
 	}).Once()
 
-	_, err := New(reader, verifier, NewMockStatusUpdater(t)).VerifyIdentityActivity(ctx, "application")
+	_, err := New(reader, verifier, NewMockSanctionsScreener(t), NewMockStatusUpdater(t)).VerifyIdentityActivity(ctx, "application")
 
 	require.True(t, errors.Is(err, context.Canceled) || temporal.IsCanceledError(err))
 }

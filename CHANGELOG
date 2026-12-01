@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.18.0] - 2026-12-01
+
+Sanctions Screening Activity (PR 16).
+
+### Added
+
+- Implement ScreenSanctionsActivity through a consumer-owned SanctionsScreener interface. Retrieve persisted identity through IdentityReader and screen within one attempt; accept only application_id and return only the screening boolean to keep identity out of workflow history, logs, and failures.
+- Extend the existing ThirdParty worker client with ScreenSanctions, reusing its generated ConnectRPC client, gRPC transport, HTTP client, context propagation, response validation, and sanitized errors.
+- Add Activity/client unit tests and Temporal SDK tests for both outcomes, dependency failures, retry recovery/exhaustion, timeouts, cancellation, conditional transitions, and unresolved persistence. Regenerate Activity mocks with Mockery.
+
+### Changed
+
+- Screen sanctions only after successful identity verification and confirmed PENDING_SANCTIONS_SCREENING persistence. Persist APPROVED for clear=true or PENDING_HUMAN_REVIEW for clear=false through the separate UpdateApplicationStatusActivity, then wait durably.
+- Reuse PR 14 Activity options and minimally generalize retry eligibility and status-persistence helpers. Eligible exhausted read-only screening failures may conditionally persist FAILED_TECHNICAL; nonretryable errors require reconciliation. Uncertain status writes retain their original target, never repeat screening, and never claim successful persistence.
+- Register screening in the worker and inject the existing ThirdParty instance. Update architecture, flow/sequence diagrams, retry policy, API documentation, README, and VERSION.
+
+### Limitations
+
+- Fresh executions only: terminate pre-PR 16 runs and operationally reconcile persisted application states before deployment. Termination alone does not repair pending applications. No GetVersion branch, old-history replay/reset support, migration, or automatic restart is supplied.
+- Human review Updates, account creation, notifications, and expiration remain deferred. No protobuf, schema, domain, service, repository, authentication/authorization, outbox, or background reconciliation changes.
+
+### Verification
+
+- The ordinary Go test suite, vet, workflowcheck, Buf lint, build, formatting, Mockery generation, and diff checks passed during implementation. Existing identity behavior remains covered.
+- PostgreSQL and live Temporal integration tests were skipped because TEST_DATABASE_URL and TEST_TEMPORAL_ADDRESS were unset. Local race testing was blocked by the configured C compiler lacking 64-bit support.
+- This release-documentation update changes only VERSION, README.md, and CHANGELOG; application tests were not rerun for these edits.
+
 ## [0.17.1] - 2026-11-30
 
 Application coverage gates and domain validation tests.

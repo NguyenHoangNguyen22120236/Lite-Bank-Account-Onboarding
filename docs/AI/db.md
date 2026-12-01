@@ -216,7 +216,7 @@ not expose completed_at; the target persistence semantics are documented above.
 | Terms | Transactional acceptance/status, direct post-commit TermsAccepted; exact nonterminal replay redelivers | Stable event derived from application/term; no delivery table or repository changes |
 | Identity | Commits pending verification, then direct IdentitySubmitted; nonterminal replay redelivers | Application key references immutable identity; no schema/repository changes or startup ownership |
 | Startup reconciliation | Reads persisted state without business writes | Closed/inconsistent execution needs operational reconciliation |
-| Worker | Durable terms then identity consumption, then indefinite wait; no Activities registered | Updates, timers and Activities later |
+| Worker | Terms/identity gates, identity verification, then PR 16 sanctions screening; separate conditional status Activities; waits at APPROVED/PENDING_HUMAN_REVIEW | Review, account creation, notifications and timers later |
 | Status | Proto, Go and migration share existing values; no EXPIRED | Later additive enum/migration; keep existing numeric values and legacy pending-start |
 | Technical failure | PR 13 allows terminal failure with completed_at from verification/screening only | Other stages require dedicated reconciliation; no ordinary resume |
 | Reviews | No migrated review table or request ledger; RPC unimplemented | Durable arbitration/audit and request replay; authenticated reviewer propagation |
@@ -225,7 +225,7 @@ not expose completed_at; the target persistence semantics are documented above.
 | Accounts | CreateAccount accepts only application_id; service/repository/migrations absent | Resolve owned-data lookup and user/customer creation without cross-table access |
 | Delivery | Direct startup, terms and identity calls; no delivery store or recovery process | Exact action replay redelivers; missing/closed targets require reconciliation |
 | Ownership | Shared database; only three application tables migrated | Account/customer mapping and future cross-service FK behavior still require design |
-| Existing executions | Command-free customer-action waits; no data migration | Historical replay testing outside PR 11 scope; deployed execution compatibility not verified |
+| Existing executions | PR 16 supports fresh executions only; no GetVersion or data migration | Terminate old runs and reconcile persisted states before deployment; old-history replay/reset unsupported |
 
 The API document previously used ReviewDecision, included nonexistent reviewer_id,
 and omitted ReviewApplicationResponse.status; PR 08 corrects these descriptions

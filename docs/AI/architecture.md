@@ -12,7 +12,9 @@ IdentitySubmitted directly. Pending verification means ready for processing,
 not that a verification task has started. The worker durably consumes
 TermsAccepted followed by IdentitySubmitted. PR 14 verifies persisted identity
 inside one Activity, then persists the transition in a separate Activity.
-Verified applications wait durably at pending sanctions; identity mismatch rejects
+PR 16 screens sanctions after confirmed pending-sanctions persistence, then persists
+APPROVED for clear=true or PENDING_HUMAN_REVIEW for clear=false in a separate
+Activity. Both outcomes wait durably for later PRs; identity mismatch rejects
 and completes successfully only after persistence. Updates, automatic delivery
 recovery, and expiry are absent. PR 13 supplies restricted UpdateApplicationStatus
 and GetApplicationIdentity APIs used by these Activities. ReviewApplication and
@@ -21,7 +23,7 @@ placeholder; VerifyIdentity uses immutable synthetic fixtures. PR 15 implements
 ScreenSanctions through its own use-case service and consumer-owned provider
 port. Its stateless mock matches only synthetic IDs 000000000002 and 000000000005.
 A match returns successful clear=false without persistence or rejection; other
-valid IDs return clear=true. Sanctions Activity/Workflow integration remains PR 16.
+valid IDs return clear=true. PR 16 integrates this RPC into the existing worker client.
 
 ## Target ownership
 
@@ -148,7 +150,8 @@ Temporal buffers early Signals. Each wait obtains its own channel;
 identity is consumed only after terms. Identity validation checks the matching
 application, version=1, and expected event ID. ReceiveAsync drops corrupt payloads
 without blocking cancellation inside a selector callback. After identity, the
-workflow executes PR 14 identity verification and status Activities. Completed gates never
+workflow executes PR 14 identity verification/status Activities, then PR 16
+sanctions screening/status Activities. Completed gates never
 repeat; later duplicates remain buffered.
 
 IdentitySubmitted carries only application_id, event_id, and version=1. The
@@ -171,6 +174,9 @@ retrieves identity and calls VerifyIdentity in the same attempt, and returns onl
 the boolean result. Identity never enters workflow inputs, results, failure causes,
 or logs. Clients discard raw RPC messages, details, metadata, and causes; Activities
 also sanitize dependency failures before Temporal serialization.
+ScreenSanctionsActivity follows the same boundary: application_id input, persisted
+identity lookup and ScreenSanctions RPC within one attempt, and boolean output only.
+The existing ThirdParty client, HTTP client, and gRPC transport serve both RPCs.
 
 The worker constructs generated ConnectRPC clients with WithGRPC and one reusable
 HTTP client/transport supporting HTTP/2 and local h2c. APPLICATION_SERVICE_URL and
@@ -183,6 +189,13 @@ PR 14 therefore proceeds directly to identity verification after both customer
 gates, without a GetVersion marker or legacy wait branch. Replaying or resetting
 old histories with this implementation is outside the supported rollout scope.
 No execution migration, automatic restart, or database-state repair is supplied.
+
+PR 16 uses the approved fresh-executions-only rollout, without GetVersion or a
+legacy wait branch. Before deployment, terminate pre-PR 16 runs and reconcile
+their persisted application states operationally. Termination alone does not
+repair pending applications. Do not replay/reset old histories with this worker;
+no automatic migration, restart, or database repair is implemented. New PR 16
+histories retain deterministic replay and worker-restart support.
 
 ## PR 13 internal application APIs
 
@@ -267,9 +280,10 @@ review aggregate boundary, customer identity mapping, and user/customer ownershi
 PR 11 adds command-free identity consumption and Await, without GetVersion,
 workflow reset/restart, or data migration. Historical replay tests are outside
 this PR's scope; compatibility with deployed executions is not verified.
-If existing executions are retained, inspect/replay their actual histories before
-deployment. Idle runs need a new task/Signal; exact customer-action replay can
-redeliver committed facts. Reconcile missing history or inconsistent data.
+Those historical PR 11 notes do not authorize retaining old runs for PR 16;
+the fresh-executions-only rollout above applies. Exact customer-action replay can
+redeliver committed facts, but cannot migrate an old execution. Reconcile missing
+history or inconsistent data operationally.
 Retain duplicate-start policies for retained executions and use terminal
 application state to block terminal replay. Nonterminal history loss remains an
 operational reconciliation risk.

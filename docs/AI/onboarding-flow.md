@@ -3,8 +3,10 @@
 This is the future orchestration target, corrected in PR 09 to direct SDK calls.
 PR 09 implements startup; PR 10 adds post-commit TermsAccepted; PR 11 adds
 IdentitySubmitted. Both waits are durable. PR 14 verifies identity and persists
-pending sanctions or identity rejection in separate Activities. Pending sanctions
-waits durably; rejection completes only after persistence. Updates, later Activities,
+pending sanctions or identity rejection in separate Activities. PR 16 screens
+sanctions after pending sanctions is confirmed, then separately persists APPROVED
+or PENDING_HUMAN_REVIEW and waits durably. Rejection completes only after
+persistence. Updates, account/notification Activities,
 and timers remain staged. Status labels omit
 APPLICATION_STATUS_. EXPIRED requires a future additive contract/schema change.
 
@@ -93,7 +95,8 @@ PR 09 starts Temporal after persistence without changing business status. Failed
 or uncertain startup requires StartApplication retry with the same request_id.
 A crash in this gap has no autonomous recovery. SubmitIdentity commits pending
 verification then sends IdentitySubmitted in PR 11. The workflow consumes terms,
-then identity, and waits indefinitely without business Activities. Exact
+then identity, executes identity verification and sanctions processing, and waits
+after confirmed APPROVED or PENDING_HUMAN_REVIEW persistence. Exact
 nonterminal replay of either action redelivers without business writes; terminal
 replay skips Temporal. Delivery errors do not undo committed data/status; retry
 the exact action after resolving startup and missing terms delivery if needed.

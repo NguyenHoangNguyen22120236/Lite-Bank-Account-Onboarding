@@ -14,19 +14,25 @@ type IdentityVerifier interface {
 	VerifyIdentity(context.Context, *onboardingv1.IdentityInfo) (bool, error)
 }
 
+type SanctionsScreener interface {
+	ScreenSanctions(context.Context, *onboardingv1.IdentityInfo) (bool, error)
+}
+
 type StatusUpdater interface {
 	UpdateApplicationStatus(context.Context, *onboardingv1.UpdateApplicationStatusRequest) error
 }
 
 const VerifyIdentityName = "VerifyIdentityActivity"
+const ScreenSanctionsName = "ScreenSanctionsActivity"
 const UpdateApplicationStatusName = "UpdateApplicationStatusActivity"
 
 type Activities struct {
 	reader   IdentityReader
 	verifier IdentityVerifier
+	screener SanctionsScreener
 	updater  StatusUpdater
 }
 
-func New(reader IdentityReader, verifier IdentityVerifier, updater StatusUpdater) *Activities {
-	return &Activities{reader: reader, verifier: verifier, updater: updater}
+func New(reader IdentityReader, verifier IdentityVerifier, screener SanctionsScreener, updater StatusUpdater) *Activities {
+	return &Activities{reader: reader, verifier: verifier, screener: screener, updater: updater}
 }

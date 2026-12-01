@@ -58,7 +58,8 @@ func NewTermsAcceptedSignal(applicationID, termID string) TermsAcceptedSignal {
 	}
 }
 
-// OnboardingWorkflow verifies committed identity after both customer actions.
+// OnboardingWorkflow verifies identity and screens sanctions after customer actions.
+// PR 16 supports fresh executions only; pre-PR 16 histories cannot be replayed/reset.
 func OnboardingWorkflow(ctx temporalworkflow.Context, applicationID string) error {
 	logger := temporalworkflow.GetLogger(ctx)
 	logger.Info("Onboarding workflow started; waiting for terms", "application_id", applicationID)
@@ -83,7 +84,10 @@ func OnboardingWorkflow(ctx temporalworkflow.Context, applicationID string) erro
 	if !verified {
 		return nil
 	}
-	logger.Info("Pending sanctions screening; waiting for future processing", "application_id", applicationID)
+	if err := screenAndPersistSanctions(activityCtx, applicationID); err != nil {
+		return err
+	}
+	logger.Info("Sanctions outcome persisted; waiting for future processing", "application_id", applicationID)
 	return temporalworkflow.Await(ctx, func() bool { return false })
 }
 
@@ -105,7 +109,7 @@ func verifyAndPersistIdentity(ctx temporalworkflow.Context, applicationID string
 		NewStatus:      pb.ApplicationStatus_APPLICATION_STATUS_PENDING_SANCTIONS_SCREENING,
 	}
 	if verificationErr != nil {
-		if !verificationRetriesExhausted(verificationErr) {
+		if !processingRetriesExhausted(verificationErr) {
 			return false, temporal.NewNonRetryableApplicationError("identity verification requires reconciliation", "VerificationReconciliation", nil)
 		}
 		// Verification is read-only; no downstream side effect needs reconciliation.
@@ -115,7 +119,7 @@ func verifyAndPersistIdentity(ctx temporalworkflow.Context, applicationID string
 		command.NewStatus = pb.ApplicationStatus_APPLICATION_STATUS_REJECTED
 		command.RejectedAtStep = pb.RejectedAtStep_REJECTED_AT_STEP_IDENTITY_VERIFICATION.Enum()
 	}
-	if err := persistIdentityStatus(ctx, command); err != nil {
+	if err := persistApplicationStatus(ctx, command); err != nil {
 		return false, err
 	}
 	if verificationErr != nil {
@@ -124,7 +128,40 @@ func verifyAndPersistIdentity(ctx temporalworkflow.Context, applicationID string
 	return verified, nil
 }
 
-func persistIdentityStatus(ctx temporalworkflow.Context, command *pb.UpdateApplicationStatusRequest) error {
+// Screening and status persistence are separate so a write retry never rescreens.
+func screenAndPersistSanctions(ctx temporalworkflow.Context, applicationID string) error {
+	var clear bool
+	screeningErr := temporalworkflow.ExecuteActivity(ctx, activities.ScreenSanctionsName, applicationID).Get(ctx, &clear)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if temporal.IsCanceledError(screeningErr) {
+		return screeningErr
+	}
+	command := &pb.UpdateApplicationStatusRequest{
+		ApplicationId:  applicationID,
+		ExpectedStatus: pb.ApplicationStatus_APPLICATION_STATUS_PENDING_SANCTIONS_SCREENING,
+		NewStatus:      pb.ApplicationStatus_APPLICATION_STATUS_APPROVED,
+	}
+	if screeningErr != nil {
+		if !processingRetriesExhausted(screeningErr) {
+			return temporal.NewNonRetryableApplicationError("sanctions screening requires reconciliation", "SanctionsReconciliation", nil)
+		}
+		// Screening is read-only. Main BE rejects a stale expected status.
+		command.NewStatus = pb.ApplicationStatus_APPLICATION_STATUS_FAILED_TECHNICAL
+	} else if !clear {
+		command.NewStatus = pb.ApplicationStatus_APPLICATION_STATUS_PENDING_HUMAN_REVIEW
+	}
+	if err := persistApplicationStatus(ctx, command); err != nil {
+		return err
+	}
+	if screeningErr != nil {
+		return temporal.NewNonRetryableApplicationError("sanctions screening retries exhausted; technical failure persisted", "SanctionsFailedTechnical", nil)
+	}
+	return nil
+}
+
+func persistApplicationStatus(ctx temporalworkflow.Context, command *pb.UpdateApplicationStatusRequest) error {
 	persistenceErr := temporalworkflow.ExecuteActivity(ctx, activities.UpdateApplicationStatusName, command).Get(ctx, nil)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -133,13 +170,13 @@ func persistIdentityStatus(ctx temporalworkflow.Context, command *pb.UpdateAppli
 		return persistenceErr
 	}
 	if persistenceErr != nil {
-		// The write may have committed. Never switch targets or repeat verification.
+		// The write may have committed. Never switch targets or repeat processing.
 		return temporal.NewNonRetryableApplicationError("application status persistence unresolved; reconciliation required", "StatusPersistenceUnresolved", nil)
 	}
 	return nil
 }
 
-func verificationRetriesExhausted(err error) bool {
+func processingRetriesExhausted(err error) bool {
 	var timeout *temporal.TimeoutError
 	if errors.As(err, &timeout) {
 		return true

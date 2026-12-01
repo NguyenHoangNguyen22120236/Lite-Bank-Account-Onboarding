@@ -6,7 +6,8 @@ There is no application retry loop, outbox, dispatcher, delivery table, or
 background recovery. Retry failed or uncertain startup with the same request_id.
 PR 10 adds TermsAccepted delivery after commit; PR 11 adds IdentitySubmitted. Updates,
 later Activities, and expiration below remain future work. PR 14 adds identity
-verification and conditional status persistence Activities.
+verification and conditional status persistence Activities. PR 16 adds sanctions
+screening and reuses the same status Activity and policies.
 
 ## Outcome rules
 
@@ -16,11 +17,13 @@ before any terminal classification. FAILED_TECHNICAL is terminal, not resumable.
 Never automatically restart a terminal application or configure workflow execution
 retries that repeat the lifecycle. A new customer attempt needs a new request_id.
 
-PR 14 sets both Activities to a 10-second StartToCloseTimeout and 60-second
-ScheduleToCloseTimeout. Temporal retries at a 1-second initial interval, 2.0
+PR 14 sets verification/status Activities, also reused by PR 16 screening, to a
+10-second StartToCloseTimeout and 60-second ScheduleToCloseTimeout.
+Temporal retries at a 1-second initial interval, 2.0
 backoff coefficient, 10-second maximum interval, and 3 maximum attempts. The total
 budget includes queueing and attempts; each verification attempt includes both
-identity lookup and verification RPCs. Delivery alert and review overdue thresholds
+identity lookup and verification RPCs. Each screening attempt likewise includes
+identity lookup and the sanctions RPC. Delivery alert and review overdue thresholds
 remain future decisions. Startup remains tied to the original request.
 
 Unavailable, ResourceExhausted, DeadlineExceeded, Internal and unknown transport
@@ -28,7 +31,8 @@ errors retry within this budget. InvalidArgument, NotFound, AlreadyExists,
 FailedPrecondition, Unauthenticated, PermissionDenied and Unimplemented are
 nonretryable reconciliation/configuration failures. Missing identity or inconsistent
 successful responses are nonretryable. Cancellation propagates without terminal
-classification. Business verified=false is a successful result, never a retry error.
+classification. Business verified=false and clear=false are successful results,
+never retry errors.
 
 After exhausted transient verification retries or an Activity timeout, PR 14 may
 conditionally persist FAILED_TECHNICAL from pending verification: verification is
@@ -36,13 +40,22 @@ read-only and has no persisted external side effect. Other nonretryable failures
 fail the workflow for reconciliation without a terminal business write. Confirmed
 technical-failure persistence still ends the workflow with a sanitized failure.
 
-Status persistence is separate from verification. Every retry uses the identical
-application ID, expected status, target status and rejection metadata. Retrying a
-lost response therefore cannot repeat completed verification or overwrite newer
-state. Exhausted or conflicting status persistence fails the workflow with
+PR 16 applies the same rule to read-only sanctions screening: eligible exhausted
+transient failures or Activity timeouts may conditionally persist FAILED_TECHNICAL
+from PENDING_SANCTIONS_SCREENING. Successful persistence ends with sanitized
+SanctionsFailedTechnical; nonretryable screening errors fail with
+SanctionsReconciliation without a business write. Cancellation propagates without
+terminal classification. clear=true persists APPROVED; clear=false persists
+PENDING_HUMAN_REVIEW. Both successes then wait durably.
+
+Status persistence is separate from verification and screening. Every retry uses
+the identical application ID, expected status, target status and rejection metadata.
+Retrying a lost response therefore cannot repeat completed verification/screening
+or overwrite newer state. Exhausted or conflicting status persistence fails with
 StatusPersistenceUnresolved; the database outcome remains unconfirmed. Never
-replace an uncertain rejection/screening write with FAILED_TECHNICAL. Failure to
-persist FAILED_TECHNICAL also remains unresolved. Recovery is operational; no
+replace an uncertain rejection, pending-sanctions, approval, or human-review write
+with FAILED_TECHNICAL. Failure to persist FAILED_TECHNICAL also remains unresolved.
+Recovery is operational; no
 automatic reconciliation, reset, or closed-workflow restart is introduced.
 A committed application remains even if startup or the response fails.
 
@@ -153,8 +166,9 @@ no retries or persistence. A sanctions match returns successful clear=false;
 no match returns clear=true. Invalid input, cancellation, deadlines, provider
 unavailability, and unexpected failures map to sanitized InvalidArgument,
 Canceled, DeadlineExceeded, Unavailable, and Internal respectively. No technical
-failure is represented by the clear boolean. Sanctions caller Activity retries
-and human-review routing remain deferred to PR 16.
+failure is represented by the clear boolean. PR 16 supplies caller Activity
+retries and routes successful screening to APPROVED or PENDING_HUMAN_REVIEW
+through separate conditional status persistence. No manual retry loop is added.
 Sanitize errors and never place customer data or credentials in logs/alerts.
 
 ## Terminal persistence and recovery
