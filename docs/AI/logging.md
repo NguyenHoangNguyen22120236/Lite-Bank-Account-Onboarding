@@ -15,12 +15,12 @@ Each configured record includes time, level, msg, and service. Debug output adds
 startup diagnostics. Info reports process lifecycle; error reports process failure.
 Source reporting includes the emitting function, file, and line in text and JSON.
 Application request failures bubble up with safe operation context using %w.
-Application handlers log the internal error once before mapping it to a sanitized
-RPC response. Transaction errors include the failed step in the wrapped context.
-The source points to the handler's logging line; the error chain identifies the
-underlying operations, not their original source lines or a stack trace.
-Services do not log returned request failures. The handler helper only classifies
-errors and builds fields; the handler methods emit the records directly.
+Application handlers return service errors. The logging interceptor logs RPC success
+and classified failures with procedure, duration, and a valid application ID when
+available, before the outer error interceptor maps errors to sanitized responses.
+The logger is injected into the interceptor. Transaction errors retain safe step
+context; wrapped errors identify operations, not original source lines or stack traces.
+Services do not log returned request failures.
 Application services log committed changes at info and exact replays, terminal
 delivery skips, and Temporal acceptance at debug. Failures use safe error_kind
 classifications and ordinary wrapped errors with operation context.
@@ -34,13 +34,29 @@ application_id. Signal acceptance does not mean workflow consumption; consumptio
 does not mean identity verification has started. Logs never include identity data
 or term text. Services receive a logger through their constructors; existing
 callers that omit it use a discard logger. No new logging tests are added.
-Handlers receive a logger through their constructor, defaulting to slog.Default
-for existing callers. Wrapped errors preserve errors.Is matching.
+Wrapped errors preserve errors.Is matching.
 Raw infrastructure errors must be sanitized by
 adapters before being wrapped or logged; never attach input values to the chain.
-Request interceptors and detailed adapter timing remain future work. Account
-remains a placeholder.
+Detailed adapter timing remains future work. Account and notification components are outside the target scope.
 
 Do not log request bodies, identity fields, credentials, DSNs, SQL parameters, or
 raw database errors. Operational logs are not durable business audit records and
 do not close the gap between a database commit and Temporal delivery.
+
+## Terminal and review milestones (PR 17 target)
+
+Current PR 16 logs a durable wait after sanctions outcome persistence; it does not
+complete approved applications. PR 17 must distinguish confirmed terminal
+APPROVED/REJECTED persistence and completed_at from Workflow closure. Preserve
+FAILED_TECHNICAL classifications and sanitized Workflow failures. An unresolved
+write must be logged as unresolved, never as a confirmed outcome. Use replay-aware
+Workflow logging and safe application/status identifiers.
+
+Review Update acceptance is distinct from durable decision confirmation. Log
+confirmation only after Main BE atomically commits audit, request result, and
+terminal lifecycle fields. Exact replay, conflicting decisions, and all accepted
+handlers finishing before closure should be distinguishable without logging request
+bodies, optional review reason, identity, or raw dependency errors. PR 17 must keep
+audit/request results in durable storage; logs cannot implement review_request_id
+idempotency or replay after closure. Authentication and authorization remain outside
+scope. No account creation or notification delivery milestone is required.

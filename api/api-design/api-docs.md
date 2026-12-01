@@ -9,7 +9,7 @@ PR 13 restricted UpdateApplicationStatus API in a separate Activity. Verified
 applications proceed to PR 16 sanctions screening after pending sanctions is
 confirmed. A separate status Activity persists APPROVED or PENDING_HUMAN_REVIEW,
 then the workflow waits durably. Mismatch rejects and completes after persistence.
-Review, GetApplication, and account processing remain staged.
+Review and terminal approval closure remain PR 17 work; GetApplication remains unimplemented. Account processing is outside scope. PR 16.1 changes documentation only.
 
 Customer-action data/status commit through service-owned Transactor.WithinTx.
 Temporal calls happen after commit. No outbox, dispatcher, delivery tables, or
@@ -101,7 +101,7 @@ Temporal acceptance does not mean workflow processing has completed.
 
 ### API 3 — SubmitIdentity
 
-**Purpose**: Validate and persist customer identity details for asynchronous account opening.
+**Purpose**: Validate and persist customer identity details for asynchronous onboarding checks.
 
 PR 09 removes startup from SubmitIdentity. Identity and
 PENDING_IDENTITY_VERIFICATION commit atomically. PR 11 sends IdentitySubmitted
@@ -373,33 +373,20 @@ only application_id, retrieves persisted identity and screens within the same
 attempt, and returns only clear. Identity never enters workflow history or logs.
 After confirmed pending-sanctions persistence, the workflow screens, then uses
 UpdateApplicationStatusActivity separately to persist APPROVED for clear=true or
-PENDING_HUMAN_REVIEW for clear=false. Both outcomes wait durably for later PRs.
+PENDING_HUMAN_REVIEW for clear=false. Current PR 16 waits after both outcomes; PR 17 must persist terminal APPROVED with completed_at and close after confirmation, while a match waits for review.
 Screening shares PR 14 timeout, retry, cancellation, and reconciliation policies;
 eligible exhausted read-only screening failures may conditionally persist
 FAILED_TECHNICAL. Uncertain status persistence never changes targets or claims
 success. See retry-policy.md for failure handling and architecture.md for the
 fresh-executions-only rollout; pre-PR 16 replay/reset is unsupported.
 
-### API 6 - AccountService
+### Legacy API 6 — AccountService (outside target scope)
 
-#### Request
-
-```protobuf
-message CreateAccountRequest {
-  string application_id = 1;
-}
-```
-
-#### Response
-
-```protobuf
-message CreateAccountResponse {
-  string account_id = 1;
-  string account_number = 2;
-}
-```
-
-<br>
+The existing account.proto CreateAccount contract and generated files remain
+unchanged for compatibility. Account creation, account-number generation, related
+Activities, and customer/user/account management are outside the target scope;
+no implementation or deployment is required. Existing API numbers are retained
+for references, without promoting this legacy API to a future requirement.
 
 ## Back Officer APIs
 
@@ -434,7 +421,7 @@ ReviewApplicationResponse {
 
 ### API 8 — GetApplication
 
-**Purpose**: Allow the frontend and back officer to retrieve the current application status.
+**Purpose**: Allow the frontend and back officer to retrieve the current application status. This RPC remains unimplemented; the retained account_number field is outside target behavior.
 
 #### Request
 
@@ -483,7 +470,7 @@ supports gRPC over unencrypted HTTP/2 (h2c), alongside HTTP/1 Connect clients, o
 port 8080. Generated clients select gRPC with `connect.WithGRPC()` and an HTTP/2
 transport. Authentication and authorization are outside this PR.
 
-Allowed edges (APPLICATION_STATUS_ prefix omitted):
+Current PR 16 allowed edges (APPLICATION_STATUS_ prefix omitted; the last edge is obsolete target behavior and must be blocked in PR 17):
 
 | expected_status | new_status | rejected_at_step |
 |---|---|---|
@@ -499,20 +486,20 @@ Allowed edges (APPLICATION_STATUS_ prefix omitted):
 UNSPECIFIED. Rejection requires a known non-UNSPECIFIED step; every other target
 requires absence. Malformed fields return InvalidArgument. Valid fields naming a
 forbidden edge or a wrong rejection step return FailedPrecondition. Human review
-outcomes, account completion, customer-action transitions, legacy startup edges,
+outcomes, customer-action transitions, legacy startup edges,
 self-transitions, and outgoing terminal transitions are forbidden.
 
 The service locks the application inside WithinTx. When current status equals
 expected_status, it applies the domain transition and conditionally persists all
 lifecycle fields. REJECTED and FAILED_TECHNICAL set completed_at equal to updated_at;
-nonterminal targets keep completed_at NULL. Only rejection stores a rejection step.
+other current targets keep completed_at NULL, including APPROVED. PR 17 must make APPROVED terminal with completed_at and no outgoing edge. Human review outcomes require dedicated atomic audit/request-result persistence, not this generic API. Only rejection stores a rejection step.
 Inconsistent existing lifecycle metadata fails without repair.
 
 After validating the requested edge, matching current target and rejection metadata
 is a successful replay without UPDATE or timestamp changes. Newer states or
 conflicting metadata return FailedPrecondition. There is no durable transition
 ledger or historical replay guarantee. Technical-failure callers must exhaust
-appropriate retries first; generic updates cannot reconcile uncertain account effects.
+appropriate retries first; an uncertain status write must not be replaced by a different target.
 Missing applications return NotFound. Database errors return sanitized Internal;
 context cancellation/deadlines retain Canceled/DeadlineExceeded. Uncertain commit
 is resolved by retrying the same payload; an error does not prove rollback.
@@ -541,58 +528,66 @@ status and do not revalidate age/current expiry or change timestamps. Database a
 context errors follow the same sanitized codes as status updates. Identity payloads
 are never logged. SubmitIdentity retains its existing parent lock and transaction.
 
-## Review completion semantics (target)
+## Review completion semantics (PR 17 target)
 
-Main BE authenticates/authorizes the banker; reviewer_id is not a request field.
-Only APPROVED/REJECTED are final decisions. Submit an Update with review_request_id
-as stable identity. The workflow reserves one decision before yielding; a Main BE
-transaction validates and persists audit, request result, and application transition
-before the Update completes successfully. Exact replay returns its durable result;
-changed payload or a competing decision conflicts. Timeout after acceptance is
-uncertain: retry the same ID/payload. decision_accepted does not mean account
-creation completed. Response status is the persisted decision result, which may
-have progressed by a later GetApplication. Reviewer propagation, audit API, and
-exact review RPC error mapping remain implementation decisions.
+PR 17 remains the final core business implementation PR. Authentication and
+authorization are outside scope; reviewer_id is not a protobuf request field and
+no user/banker management is required. Only APPROVED/REJECTED are final decisions.
+Use review_request_id as stable Update identity. Pure Update validation performs
+no I/O; reserve one decision before yielding. Main BE atomically persists audit,
+original request/result, terminal status, updated_at, completed_at, and rejection
+metadata under a parent-row lock before the accepted Update completes successfully.
+Human rejection stores HUMAN_REVIEW; approval has no rejection step.
+
+Concurrent competing decisions cannot both win. Exact replay returns the original
+durable result without writes or timestamp changes; changed payload under the same
+ID conflicts. Timeout after acceptance is uncertain: retry the same ID/payload.
+decision_accepted confirms durable persistence, not mere Temporal Update acceptance.
+Finish all accepted Update handlers before Workflow closure. Durable exact replay
+must also work after closure through Main BE request/result lookup, without relying
+on Temporal Update deduplication or a live handler. Exact persistence/read contracts,
+review schema, and review RPC error mapping remain PR 17 design work.
 
 ## Target lifecycle and contract gaps
 
-Both automated clearance and human approval enter APPROVED, then
-PENDING_ACCOUNT_CREATION, then COMPLETED after an account is established.
-REJECTED records IDENTITY_VERIFICATION or HUMAN_REVIEW as appropriate.
-FAILED_TECHNICAL is terminal, not resumable by ordinary retry. Proposed EXPIRED
-is a separate terminal customer-inactivity outcome, absent from current protobuf.
-Keep existing enum numbers, including legacy PENDING_WORKFLOW_START.
+Identity verification success advances to PENDING_SANCTIONS_SCREENING; mismatch
+advances to terminal REJECTED at IDENTITY_VERIFICATION. Sanctions clearance ends
+directly at terminal APPROVED; a match advances to PENDING_HUMAN_REVIEW. Human
+approval ends at terminal APPROVED; human rejection ends at terminal REJECTED at
+HUMAN_REVIEW. APPROVED, REJECTED, and FAILED_TECHNICAL are terminal business
+outcomes. Persist completed_at equal to updated_at atomically with terminal
+lifecycle fields; exact replay preserves timestamps. Normal Workflow closure
+requires confirmed terminal persistence and finished accepted Update handlers.
+Confirmed FAILED_TECHNICAL preserves sanitized Workflow failure. Unresolved writes
+require reconciliation without claiming persistence or changing targets.
 
-Target training deadlines are seven days from creation for terms and seven days
-from persisted acceptance for identity. Main BE enforces them under the parent
-lock; new actions at/after deadline return FailedPrecondition. Exact replay of a
-committed action remains valid. Expiration Activities recheck committed data so
-late Signals cannot expire timely actions. Human review does not auto-expire.
-These rules and EXPIRED require later implementation/contract/schema approval.
+Keep all existing enum numbers and database enum values. COMPLETED (8),
+PENDING_WORKFLOW_START (9), and PENDING_ACCOUNT_CREATION (10) are legacy values,
+never new transition targets. The PR 16 matrix above describes existing behavior,
+not authorization for new account transitions. Current domain guards, startup
+successful-closure checks, Signal terminal suppression, and tests must be aligned
+with terminal APPROVED in PR 17. Existing APPROVED rows with NULL completed_at and
+running PR 16 histories require an explicit reconciliation/compatibility plan
+before rollout. PR 16.1 changes no code, protobuf, generated files, or schema.
 
-GetApplication is the persisted business-status view, not Temporal execution or
-delivery status. Its fields cannot supply identity, terms, or timestamps needed
-by Activities. GetApplicationIdentity now supplies identity only. UpdateApplicationStatus cannot
-persist account association, review audit, or detailed processing results.
+GetApplication remains unimplemented. Its contract is a persisted business-status
+view, not Workflow execution/delivery status. The optional account_number field
+remains in protobuf solely as a compatibility artifact outside target behavior;
+it must not require account creation or lookup. completed_at is not exposed by
+current protobuf. GetApplicationIdentity supplies immutable identity only.
+Generic status updates cannot persist review audit/request results or provide
+historical transition replay; expected_status does not authorize arbitrary edges.
 
-UpdateApplicationStatus is used by PR 14 internal Activities. Main BE still owns
-domain validation and transactions: expected_status does not authorize arbitrary
-transitions. Current-target replay returns the established outcome; delayed writes
-cannot regress newer state. Durable historical transition identities remain absent.
-
-CreateAccount only receives application_id: GetApplicationIdentity supplies the
-owned identity read, while user/customer write ownership remains unresolved.
-Do not invent fields or permit
-cross-service table reads. Account replay must return the same account; uncertain
-side effects must be reconciled before technical failure classification.
-
+Expiration is optional later work outside core PR 17 and currently unimplemented.
+Previously proposed seven-day terms/identity deadlines require separate approval,
+as does additive EXPIRED contract/schema support. Any approved design must use
+durable timers and Main BE checks against persisted deadlines under the parent
+lock, preserve exact replay, and let timely committed actions win over delayed
+Signals. Human review has no automatic expiry.
 Internal TermsAccepted/IdentitySubmitted messages carry application ID, stable
 event ID, type/version, and committed reference. They are distinct from public
 RPCs. PR 10 TermsAccepted carries application_id, event_id, version=1, and term_id;
 the Signal name supplies the type and the application/term pair is the committed
 reference. PR 11 IdentitySubmitted carries application_id, event_id, and version=1;
 application_id references its single immutable identity without exposing PII.
-Event identity encoding is fixed in architecture.md. Other owned-data reads and
-detailed result
-schemas remain future work. Notification outcome
-tracking and permanent review-request replay storage also require design.
+Event identity encoding is fixed in architecture.md. Durable review-request replay storage and its internal contracts remain PR 17 design work. Notification delivery and SendGrid are outside scope.

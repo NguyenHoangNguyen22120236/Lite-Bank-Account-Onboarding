@@ -4,6 +4,13 @@
 
 This is a backend engineering training project for a lite bank account onboarding system.
 
+The core business process ends at sanctions clearance or a final human review
+decision. Account creation/number generation, customer/user/account management,
+notification delivery, and SendGrid are outside scope. Existing source and
+contracts for these capabilities are compatibility artifacts, not future requirements.
+PR 17 remains the final core business implementation PR. Authentication and
+authorization are outside the current implementation scope.
+
 Technology:
 - Go
 - ConnectRPC / gRPC / Protocol Buffers / Buf
@@ -118,14 +125,17 @@ Do not silently invent or change requirements.
 Approved direct communication architecture (PR 09 startup; PR 10 terms Signal; PR 11 identity Signal; remaining orchestration is staged):
 
 - StartApplication persists PENDING_TERMS_ACCEPTANCE, then calls the existing Temporal SDK adapter after commit. Workflow ID equals application_id. Startup never advances business status.
-- AcceptTerms and SubmitIdentity persist business data and status atomically through service-owned Transactor.WithinTx. They send TermsAccepted and IdentitySubmitted directly after commit, including exact nonterminal replay without business writes. Terminal replays skip signaling. The workflow consumes terms then identity and remains waiting without business Activities.
+- AcceptTerms and SubmitIdentity persist business data and status atomically through service-owned Transactor.WithinTx. They send TermsAccepted and IdentitySubmitted directly after commit, including exact nonterminal replay without business writes. Terminal replays skip signaling. PR 16 consumes terms then identity, verifies identity, screens sanctions, and persists each result through separate Activities. It still waits after APPROVED or PENDING_HUMAN_REVIEW; PR 17 must implement terminal approval and review completion.
 - Do not introduce Transactional Outbox, dispatchers, or delivery tables. Failed or uncertain startup is recovered by retrying StartApplication with the same request_id. A crash after commit can leave an application without a workflow until retry; no autonomous recovery is guaranteed.
 - Treat delivery as at least once. Use stable event identities and tolerate early, duplicate, delayed, and reordered Signals.
 - Use Temporal Updates for human review. Serialize competing decisions and complete successfully only after Main BE persists the audit, request result, and business transition.
 - Main BE remains authoritative for domain validation and application transactions; workflows orchestrate, Activities perform external I/O through service APIs.
-- Both automated clearance and human approval pass through APPROVED before account creation.
+- Successful identity verification advances to PENDING_SANCTIONS_SCREENING; mismatch advances to REJECTED at IDENTITY_VERIFICATION. Sanctions clearance and human approval advance directly to terminal APPROVED. A sanctions match advances to PENDING_HUMAN_REVIEW; human rejection advances to terminal REJECTED at HUMAN_REVIEW.
+- Target terminal outcomes are APPROVED, REJECTED, and FAILED_TECHNICAL. Persist completed_at atomically with terminal lifecycle fields; exact replay preserves timestamps. Close normally only after required persistence succeeds and accepted Update handlers finish. Preserve sanitized Workflow failure after confirmed FAILED_TECHNICAL persistence; unresolved persistence requires reconciliation, never a claimed business outcome.
+- Retain all protobuf enum numbers and database enum values. COMPLETED, PENDING_ACCOUNT_CREATION, and PENDING_WORKFLOW_START are legacy statuses and must not be new transition targets. Existing rows and histories require an explicit rollout/reconciliation decision before PR 17 deployment.
+- Human review uses review_request_id for stable Update identity and durable request/result storage. Reserve one decision before yielding; atomically persist audit, request result, status, completed_at, and rejection metadata before returning confirmation. Exact replay returns the original durable result, including after Workflow closure; changed payload or competing decisions conflict.
 - FAILED_TECHNICAL is terminal. Retry and reconcile uncertain side effects before terminal classification; do not automatically restart terminal applications.
-- Use durable customer-action expiration timers and Main BE deadline checks. The target EXPIRED status needs a later approved additive protobuf/schema change; it does not exist today.
+- Customer-action expiration is optional later work outside the core PR 17 lifecycle. If separately approved, use durable timers and Main BE deadline checks; EXPIRED requires an additive protobuf/schema change and does not exist today.
 - Define replay compatibility and legacy execution/data migration before deploying a changed workflow. Workflow IDs alone do not provide permanent deduplication after history retention.
 
 - Workflow code must remain deterministic.
