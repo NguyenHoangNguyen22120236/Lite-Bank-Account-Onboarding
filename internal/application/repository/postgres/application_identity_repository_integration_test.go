@@ -84,7 +84,7 @@ func submitIdentityRPC(t *testing.T, ctx context.Context, db ApplicationDB, txDB
 	t.Helper()
 	r := NewApplicationRepository(db)
 	_, rpc := onboardingv1connect.NewApplicationServiceHandler(handler.New(
-		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler()), service.NewUpdateApplicationStatusService(NewTransactor(txDB), r), service.NewGetApplicationIdentityService(r)), connect.WithInterceptors(interceptors.ErrorInterceptor()))
+		service.NewStartApplicationService(r, nil), service.NewAcceptTermsService(NewTransactor(txDB), r, NewMockTermsAcceptedSignaler(t)), service.NewSubmitIdentityService(NewTransactor(txDB), r, successfulIdentitySignaler()), service.NewUpdateApplicationStatusService(NewTransactor(txDB), r), service.NewGetApplicationIdentityService(r), nil, nil), connect.WithInterceptors(interceptors.ErrorInterceptor()))
 	body, err := protojson.Marshal(&onboardingv1.SubmitIdentityRequest{ApplicationId: id, Identity: identity})
 	if err != nil {
 		panic(err)

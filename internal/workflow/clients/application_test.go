@@ -14,8 +14,11 @@ import (
 	"connectrpc.com/connect"
 	onboardingv1 "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1"
 	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1/onboardingv1connect"
+	"github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/domain"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // An in-memory transport exercises the generated gRPC client without a server or handler.
@@ -192,6 +195,63 @@ func TestClientsPropagateContextCancellation(t *testing.T) {
 			}
 			require.Error(t, err)
 			require.Equal(t, connect.CodeCanceled, connect.CodeOf(err))
+		})
+	}
+}
+
+func TestApplicationClientRecordReviewPreservesPayloadAndChecksResult(t *testing.T) {
+	for _, responseKind := range []string{"exact", "absent reason", "wrong request", "wrong result", "missing timestamp", "transport failure"} {
+		t.Run(responseKind, func(t *testing.T) {
+			command := domain.ReviewCommand{ApplicationID: uuid.New(), ReviewRequestID: uuid.New(), Decision: domain.HumanReviewRejected, Reason: new("")}
+			now := time.Date(2026, 12, 1, 0, 0, 0, 123456000, time.UTC)
+			calls := 0
+			transport := rpcTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, onboardingv1connect.ApplicationServiceRecordApplicationReviewProcedure, r.URL.Path)
+				var input onboardingv1.RecordApplicationReviewRequest
+				readRPC(t, r, &input)
+				require.Equal(t, command.ApplicationID.String(), input.ApplicationId)
+				require.Equal(t, command.ReviewRequestID.String(), input.ReviewRequestId)
+				require.Equal(t, onboardingv1.HumanReviewDecision_HUMAN_REVIEW_DECISION_REJECTED, input.Decision)
+				require.Equal(t, command.Reason, input.Reason)
+				response := &onboardingv1.RecordApplicationReviewResponse{
+					OriginalRequest: &onboardingv1.ReviewApplicationRequest{ApplicationId: input.ApplicationId, ReviewRequestId: input.ReviewRequestId, Decision: input.Decision, Reason: input.Reason},
+					OriginalResult:  &onboardingv1.ReviewApplicationResponse{ApplicationId: input.ApplicationId, DecisionAccepted: true, Status: onboardingv1.ApplicationStatus_APPLICATION_STATUS_REJECTED},
+					ReviewedAt:      timestamppb.New(now),
+				}
+				switch responseKind {
+				case "absent reason":
+					response.OriginalRequest.Reason = nil
+				case "wrong request":
+					response.OriginalRequest.ReviewRequestId = uuid.NewString()
+				case "wrong result":
+					response.OriginalResult.Status = onboardingv1.ApplicationStatus_APPLICATION_STATUS_APPROVED
+				case "missing timestamp":
+					response.ReviewedAt = nil
+				case "transport failure":
+					return rpcResponse(t, nil, connect.CodeUnavailable), nil
+				}
+				return rpcResponse(t, response, 0), nil
+			})
+
+			got, err := NewApplication(&http.Client{Transport: transport}, "http://application.test").RecordApplicationReview(context.Background(), command)
+
+			require.Equal(t, 1, calls)
+			if responseKind == "exact" {
+				require.NoError(t, err)
+				require.Equal(t, command, got.Command)
+				require.Equal(t, now, got.ReviewedAt)
+				require.Equal(t, domain.ApplicationStatusRejected, got.Result.Status)
+				require.True(t, got.Result.DecisionAccepted)
+			} else {
+				require.Empty(t, got)
+				want := connect.CodeFailedPrecondition
+				if responseKind == "transport failure" {
+					want = connect.CodeUnavailable
+				}
+				require.Equal(t, want, connect.CodeOf(err))
+				require.NotContains(t, err.Error(), "synthetic-private-id")
+			}
 		})
 	}
 }

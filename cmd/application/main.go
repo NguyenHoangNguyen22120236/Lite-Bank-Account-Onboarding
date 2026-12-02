@@ -68,6 +68,8 @@ func run() error {
 		service.NewSubmitIdentityService(transactor, applicationRepository, signaler, slog.Default().With("component", "submit_identity")),
 		service.NewUpdateApplicationStatusService(transactor, applicationRepository),
 		service.NewGetApplicationIdentityService(applicationRepository),
+		service.NewReviewApplicationService(applicationRepository, applicationworkflow.NewUpdater(temporalClient), slog.Default().With("component", "review_application")),
+		service.NewRecordApplicationReviewService(transactor, applicationRepository, slog.Default().With("component", "record_application_review")),
 	)
 
 	path, rpcHandler :=

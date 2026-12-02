@@ -2,9 +2,9 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.18.0** — Sanctions Screening Activity (PR 16). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.19.0** — Human Review and Terminal Onboarding (PR 17). See [CHANGELOG](CHANGELOG) for release details.
 
-The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow then persists APPROVED for clear=true or PENDING_HUMAN_REVIEW for clear=false and waits durably. Identity mismatch completes after persisted rejection. Human review Updates and terminal approval closure remain PR 17 work. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
+The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
 ## Current Structure
 
@@ -98,14 +98,14 @@ Implemented application APIs:
 - **StartApplication:** persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup with application_id as workflow ID. Same-request retries reuse persisted data and retained running executions. Terminal business states skip Temporal. Startup never advances status; closed or inconsistent executions require reconciliation.
 - **AcceptTerms:** validates the application UUID and nonblank, NUL-free term ID, preserves the exact term, and atomically records acceptance and PENDING_IDENTITY_SUBMISSION. Sends TermsAccepted after commit; exact nonterminal replay redelivers without business writes, and terminal replay succeeds without signaling. Different terms conflict. Transient delivery failures return Unavailable; missing or closed targets require reconciliation through FailedPrecondition. Errors after commit do not imply rollback. No Temporal startup is performed.
 - **SubmitIdentity:** validates identity and atomically saves it with PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Exact nonterminal replay redelivers without business writes and returns persisted current status; terminal replay skips delivery, and changed identity conflicts. Legacy PENDING_WORKFLOW_START remains supported for replay. Delivery errors preserve committed identity/status and follow the same error mapping as terms delivery. No Temporal startup occurs; pending verification means ready for processing, not that verification has started.
-- **UpdateApplicationStatus (internal):** validates application UUID, status values, and rejection metadata. Permits verification to screening/rejection/technical failure, screening to approval/human review/technical failure, and currently approval to pending account creation (an obsolete edge that PR 17 must block). Identity rejection requires IDENTITY_VERIFICATION metadata. REJECTED and FAILED_TECHNICAL set completed_at equal to updated_at. Human review outcomes, customer-action transitions, legacy startup transitions, and terminal-state changes are blocked. Replay succeeds only while the persisted target and rejection metadata match; later progression returns FailedPrecondition. No transition ledger or historical replay guarantee is provided.
+- **UpdateApplicationStatus (internal):** validates application UUID, status values, and rejection metadata. Permits verification to screening/rejection/technical failure, screening to approval/human review/technical failure; approval to pending account creation is blocked. Identity rejection requires IDENTITY_VERIFICATION metadata. APPROVED, REJECTED, and FAILED_TECHNICAL set completed_at equal to updated_at. Human review outcomes, customer-action transitions, legacy startup transitions, and terminal-state changes are blocked. Replay succeeds only while the persisted target and rejection metadata match; later progression returns FailedPrecondition. No transition ledger or historical replay guarantee is provided.
 - **GetApplicationIdentity (internal):** retrieves the immutable persisted IdentityInfo by application UUID through one existing repository query. Preserves stored values and optional email presence without rechecking current age or expiry. Missing identity returns NotFound, including applications awaiting submission. Reads do not change application state or timestamps; identity payloads are not logged.
 
 Main BE supports HTTP/1 and unencrypted HTTP/2 (h2c) on port `8080`. Internal
 gRPC clients use `connect.WithGRPC()` with an HTTP/2 transport. Authentication and
 authorization remain out of scope. PR 14/16 Activities call these APIs after both
-customer Signals are consumed. ReviewApplication and public
-GetApplication remain unimplemented.
+customer Signals are consumed. ReviewApplication is implemented; public
+GetApplication remains unimplemented.
 
 PR 07 implements **ThirdPartyService.VerifyIdentity** over gRPC/HTTP/2 on port `8081` using a
 replaceable mock provider with seven synthetic records. For example, `000000000001`, `Mock Citizen`,
@@ -122,6 +122,13 @@ only, independent of other identity fields. A match is a successful business
 result, with no status writes or retries. See API 5 for fixtures and sanitized
 error mapping. PR 16 integrates screening through the existing worker client and a consumer-owned Activity port, with separate conditional status persistence.
 
+
+### Banker review
+
+Call `onboarding.v1.ApplicationService/ReviewApplication` on port `8080` for an application in `PENDING_HUMAN_REVIEW`. Supply `application_id`, a client-generated `review_request_id`, `decision` (`HUMAN_REVIEW_DECISION_APPROVED` or `HUMAN_REVIEW_DECISION_REJECTED`), and optional `reason`.
+
+Main BE waits up to ten seconds for Update completion, shortened by the caller deadline, and confirms the durable database result. Timeout does not prove rollback or cancel an accepted Update. Retry with the same request ID and identical payload, including reason presence. Changed payloads and competing decisions conflict. Exact replay returns the saved result after workflow closure. The internal RecordApplicationReview RPC atomically persists the audit, request result, status, completed_at, and rejection metadata through a service-owned transaction. Authentication and authorization remain outside scope.
+
 ## Design Documentation
 
 - [Architecture and component ownership](docs/AI/architecture.md)
@@ -132,11 +139,7 @@ error mapping. PR 16 integrates screening through the existing worker client and
 - [Database tables and relationships](docs/AI/db.md)
 - Original sources: [system diagrams](docs/Human/diagrams.md) and [database diagram](docs/Human/db.md)
 
-The diagrams describe the PR 17 core target and label current PR 16 limitations.
-The three migrated tables are applications, terms_acceptances, and
-application_identities. Durable review audit/request-result persistence remains
-PR 17 design work; see the [database reference](docs/AI/db.md#remaining-decisions-and-contract-differences).
-Original Human diagram sources are historical, not current scope requirements.
+The diagrams describe the implemented PR 17 lifecycle. The migrated tables are applications, terms_acceptances, application_identities, and application_reviews. Migration 00002 adds immutable human-review audit and durable request/result persistence. See the [database reference](docs/AI/db.md). Original Human diagram sources are historical, not current scope requirements.
 
 PR 16.1 simplifies scope through documentation only. Onboarding ends after sanctions
 clearance or a final human review decision. Account Service, account creation and
@@ -145,7 +148,7 @@ are outside scope, including their APIs, tables, retries, and deployment require
 Existing source placeholders, account.proto, generated files, and account_number
 remain compatibility artifacts and are not removed here.
 
-The PR 17 target makes APPROVED, REJECTED, and FAILED_TECHNICAL terminal. Verification
+PR 17 makes APPROVED, REJECTED, and FAILED_TECHNICAL terminal. Verification
 success advances to pending sanctions; mismatch rejects at IDENTITY_VERIFICATION.
 Sanctions clearance and human approval end at APPROVED; a match waits at
 PENDING_HUMAN_REVIEW. Human rejection ends at REJECTED at HUMAN_REVIEW. Persist
@@ -155,22 +158,14 @@ persistence and completion of all accepted Update handlers. Confirmed technical
 failure preserves the existing sanitized Workflow failure behavior; unresolved
 persistence requires reconciliation without claiming a committed outcome.
 
-PR 17 remains the final core business implementation PR. It must add human review
+PR 17 remains the final core business implementation PR. It implements human review
 Updates, competing-decision protection, atomic audit/request-result/terminal
 persistence, and durable review_request_id exact replay, including after Workflow
 closure. Confirmation follows durable persistence. Authentication and authorization
 remain outside scope. GetApplication remains unimplemented; its retained optional
 account_number field imposes no account behavior.
 
-Current PR 16 treats APPROVED as nonterminal, leaves completed_at NULL, and waits
-after clearance. It still permits approval to pending account creation; startup
-successful-closure checks recognize COMPLETED/REJECTED. PR 17 must align guards,
-startup reconciliation, terminal Signal suppression, timestamps, and tests. Retain
-all protobuf numbers and database enum values: COMPLETED (8),
-PENDING_WORKFLOW_START (9), and PENDING_ACCOUNT_CREATION (10) are legacy values,
-never new transition targets. Existing approved rows and PR 16 histories need an
-explicit compatibility/reconciliation plan before PR 17 deployment. This PR
-provides no migration, reset, or automatic restart.
+APPROVED is terminal, startup reconciliation recognizes successful approval, and terminal customer-action replays skip Signals. All protobuf numbers and database enum values are retained. COMPLETED (8), PENDING_WORKFLOW_START (9), and PENDING_ACCOUNT_CREATION (10) are legacy statuses, never new transition targets. Rollout supports fresh executions only: inventory PR 16 histories and legacy approved rows, then separately approve their disposition before deployment. No legacy-history replay/reset, data backfill, or automatic restart is provided.
 
 Expiration, including previously proposed seven-day deadlines and additive EXPIRED,
 is optional later work outside core PR 17 and requires separate approval. Cloud
@@ -270,7 +265,7 @@ go tool goose -env none -dir migrations up
 
 With GNU Make, `make migrate-status` and `make migrate-up` map `DATABASE_URL` to Goose's environment settings automatically. The `-env none` flag disables Goose's default `.env` loading. The first tool invocation may download dependencies. Up is transactional and repeated Up calls leave applied migrations unchanged. No service applies migrations on startup.
 
-For disposable development/test data only, `make migrate-down` (or `go tool goose -env none -dir migrations down` with the environment above) rolls back the last migration. **Down deletes the three application tables and their data.** Do not use it to roll back valuable data.
+For disposable development/test data only, `make migrate-down` (or `go tool goose -env none -dir migrations down` with the environment above) rolls back the last migration. **Down rolls back the latest migration; rolling back 00002 deletes application_reviews and its data.** Do not use it to roll back valuable data.
 
 `internal/platform/postgres.Open(ctx, dsn)` returns a pool only after a successful ping, uses pgxpool defaults, and closes the pool on initialization failure. Errors omit driver details that may expose credentials; context cancellation/deadline errors remain detectable with `errors.Is`. The application server opens this pool using `DATABASE_URL` with a 10-second startup timeout, wires the repository, service, and ConnectRPC handler, and closes the pool after HTTP shutdown. Interrupt/SIGTERM allows up to 10 seconds for graceful shutdown before connections are closed. Startup does not retry connections or run migrations.
 
@@ -278,7 +273,7 @@ For disposable development/test data only, `make migrate-down` (or `go tool goos
 
 `make test` runs `go test ./...`; `make test-race` runs the same suite with the race detector. Unit tests require no database. PostgreSQL integration tests skip when `TEST_DATABASE_URL` is absent. When it is supplied, connection or schema errors fail the tests.
 
-To enable integration tests, point the variable at a disposable test database with the existing migration already applied. For example, in Bash (replace the connection settings with your test database settings):
+To enable integration tests, point the variable at a disposable test database with both migrations already applied. For example, in Bash (replace the connection settings with your test database settings):
 
 ```bash
 export TEST_DATABASE_URL='postgres://onboarding:onboarding_local@localhost:5432/onboarding_test?sslmode=disable'
@@ -394,7 +389,7 @@ attempt. Only application_id enters the Activity and only the verification boole
 returns to the workflow; identity stays out of workflow history, logs, and failures.
 A separate UpdateApplicationStatusActivity persists pending verification to pending
 sanctions when verified, or REJECTED with IDENTITY_VERIFICATION when not verified.
-Rejection completes successfully after persistence. After confirmed pending-sanctions persistence, ScreenSanctionsActivity retrieves identity and calls ScreenSanctions in the same attempt, accepting only application_id and returning only clear. Identity stays inside the Activity. A separate status Activity persists APPROVED for clear=true or PENDING_HUMAN_REVIEW for clear=false; both paths then wait durably. A sanctions match is a successful result requiring human review, not rejection or a technical error.
+Rejection completes successfully after persistence. After confirmed pending-sanctions persistence, ScreenSanctionsActivity retrieves identity and calls ScreenSanctions in the same attempt, accepting only application_id and returning only clear. Identity stays inside the Activity. A separate status Activity persists APPROVED for clear=true or PENDING_HUMAN_REVIEW for clear=false; clearance closes after confirmed terminal persistence, while a match waits for human review. A sanctions match is a successful result requiring human review, not rejection or a technical error.
 
 Verification, screening, and status Activities inherit the workflow's shared options: 10 seconds per attempt,
 60 seconds overall including queueing/retries, and up to 3 attempts with a 1-second
@@ -405,10 +400,7 @@ FAILED_TECHNICAL before failing the workflow. Every status retry keeps the same
 command. Unresolved persistence fails the workflow without claiming a committed
 outcome or switching to another target. Cancellation never proves rollback.
 
-PR 16 supports fresh executions only, without GetVersion or history migration.
-Before deploying, terminate pre-PR 16 runs and operationally reconcile their
-persisted application states; termination alone does not repair pending applications.
-Replay/reset of old histories is unsupported. Human review Updates and terminal approval closure remain PR 17 work. Account creation and notifications are outside scope; expiration is optional later work. No schema or protobuf changes are added.
+PR 17 supports fresh executions only. Before deployment, inventory and separately approve reconciliation of PR 16 histories and legacy approved rows. Replay/reset of those histories is unsupported. Migration 00002 adds application_reviews; additive RPC contracts support durable human review. Account creation and notifications are outside scope; expiration is optional later work.
 
 Install dependencies:
 
@@ -416,7 +408,7 @@ Install dependencies:
 go mod download
 ```
 
-Start PostgreSQL and apply the existing migration first (see above), then put the following URLs in the root `.env` (replace the example settings as needed):
+Start PostgreSQL and apply both migrations first (see above), then put the following URLs in the root `.env` (replace the example settings as needed):
 
 ```dotenv
 DATABASE_URL=postgres://onboarding:onboarding_local@localhost:5432/onboarding?sslmode=disable
@@ -513,7 +505,7 @@ The event encoding and workflow behavior are unchanged. Static analysis suppleme
 workflow tests; it does not prove historical replay compatibility.
 
 Tests use Testify assertions and Mockery-generated mocks for application service
-dependencies, Activity identity-reader/verifier/sanctions-screener/status-updater ports, Temporal startup and signal client interfaces, PostgreSQL database
+dependencies, Activity identity-reader/verifier/sanctions-screener/status-updater/review-recorder ports, Temporal startup, Signal, and Update client interfaces, PostgreSQL database
 interfaces, and pgx transaction/row interfaces. Startup adapter unit tests use
 `MockClient` with explicit call expectations; the live Temporal integration test
 retains a recording wrapper around the real SDK client to compare returned run IDs.
@@ -525,7 +517,7 @@ Use-case implementations are named `start_application_service.go`,
 `accept_terms_service.go`, `submit_identity_service.go`,
 `update_application_status_service.go`, and `get_application_identity_service.go`; the Main BE Temporal
 startup adapter is `internal/application/workflow/temporal_starter_client.go`, and
-the terms signal adapter is `internal/application/workflow/temporal_signal_client.go`.
+the Signal adapter is `internal/application/workflow/temporal_signal_client.go`, and the Update adapter is `internal/application/workflow/temporal_update_client.go`. Activity methods and tests are consolidated in `internal/workflow/activities/activities.go` and `activities_test.go`; workflow Activity options are shared through `defaultActivityOptions()`.
 
 Generate and view coverage for application service, domain, and repository packages:
 
@@ -547,7 +539,7 @@ Missing layer coverage also fails; comparisons use statement counts to avoid
 rounding. Generated mocks in `_test.go` files are excluded by Go coverage.
 `make test-coverage` generates the local report without enforcing these thresholds.
 
-All four commands have `main` functions and are buildable. Account has an empty entry point; Worker polls Temporal and registers the workflow plus identity verification, sanctions screening, and status persistence Activities. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, and GetApplicationIdentity with PostgreSQL persistence; ReviewApplication and GetApplication return Unimplemented. Third-party implements VerifyIdentity and ScreenSanctions using separate injected stateless mock providers. PR 15 adds the sanctions RPC; PR 16 integrates it into the worker and workflow. PR 09 startup, PR 10 terms signaling, PR 11 identity signaling, PR 13 internal application APIs, PR 14 identity processing, and PR 16 sanctions processing are implemented; human review and terminal approval completion remain PR 17 work. No account or notification Activities are required.
+All four commands have main functions and are buildable. Account remains a placeholder. Worker registers onboarding plus identity, sanctions, status persistence, and review persistence Activities. Application implements StartApplication, AcceptTerms, SubmitIdentity, UpdateApplicationStatus, GetApplicationIdentity, ReviewApplication, and RecordApplicationReview. GetApplication remains Unimplemented. Third-party implements VerifyIdentity and ScreenSanctions with synthetic providers. PR 17 completes the core onboarding lifecycle; account creation and notifications remain outside scope.
 
 GitHub Actions checks protobuf lint and generation consistency, Go formatting, static analysis, workflow determinism, migration-file validation, race-enabled tests, and builds on pull requests and pushes to `main`. Each verification job starts a PostgreSQL `postgres:17.12` service container with a disposable `onboarding_test` database and a readiness health check. CI sets `TEST_DATABASE_URL` with fixed test-only credentials and applies the existing migrations through Goose. It also starts a disposable `temporalio/temporal:1.10.1` development server, waits for its cluster health check, and sets `TEST_TEMPORAL_ADDRESS=localhost:7233` and `TEST_TEMPORAL_NAMESPACE=default`. A failed Temporal startup fails the job; container logs are printed and the container is removed during cleanup. CI runs `go test -race -count=1 -v -covermode=atomic -coverprofile=coverage.out ./...` so unit, PostgreSQL integration, and live Temporal integration tests run without cached results and appear in the logs. No local `.env`, Docker Compose stack, or worker is required by this job. The live Temporal test verifies that duplicate startup requests reuse the same running workflow and run ID. Pool unit tests cover invalid DSNs and credential redaction; Application tests cover domain validation, repository error classification, round-trips, duplicate request IDs, and concurrent inserts. Startup tests also cover Temporal options, deadline propagation, duplicate classification, safe retries, terminal replay, and startup without business-state writes. Workflow unit tests exercise terms and identity consumption through the Temporal SDK test environment. Historical replay and live end-to-end signaling remain unverified.
 

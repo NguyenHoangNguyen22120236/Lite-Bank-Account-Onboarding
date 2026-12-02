@@ -8,4 +8,6 @@ var (
 	ErrDuplicateApplicationID = errors.New("application ID already exists")
 	ErrDuplicateWorkflowID    = errors.New("application workflow ID already exists")
 	ErrDatabase               = errors.New("application database operation failed")
+	ErrReviewNotFound         = errors.New("application review not found")
+	ErrReviewConflict         = errors.New("application review identity already exists")
 )

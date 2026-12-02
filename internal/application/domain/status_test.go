@@ -26,7 +26,6 @@ func TestValidateStatusTransitionMatrix(t *testing.T) {
 		{ApplicationStatusPendingSanctionsScreening, ApplicationStatusApproved}:                    true,
 		{ApplicationStatusPendingSanctionsScreening, ApplicationStatusPendingHumanReview}:          true,
 		{ApplicationStatusPendingSanctionsScreening, ApplicationStatusFailedTechnical}:             true,
-		{ApplicationStatusApproved, ApplicationStatusPendingAccountCreation}:                       true,
 	}
 	for _, from := range statuses {
 		for _, to := range statuses {
@@ -101,6 +100,39 @@ func TestApplyStatusTransitionLifecycleAndReplay(t *testing.T) {
 			require.Equal(t, got, again, "replay must preserve all fields and timestamps")
 		})
 	}
+}
+
+func TestApplyStatusTransitionApprovalCompletesAndReplaysWithoutWrites(t *testing.T) {
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	now := created.Add(time.Hour)
+	app := Application{ApplicationID: uuid.New(), Status: ApplicationStatusPendingSanctionsScreening, CreatedAt: created, UpdatedAt: created}
+
+	approved, replay, err := ApplyStatusTransition(app, app.Status, ApplicationStatusApproved, nil, now)
+
+	require.NoError(t, err)
+	require.False(t, replay)
+	require.Equal(t, ApplicationStatusApproved, approved.Status)
+	require.Equal(t, now, approved.UpdatedAt)
+	require.NotNil(t, approved.CompletedAt)
+	require.Equal(t, approved.UpdatedAt, *approved.CompletedAt)
+	require.Nil(t, approved.RejectedAtStep)
+
+	again, replay, err := ApplyStatusTransition(approved, app.Status, ApplicationStatusApproved, nil, now.Add(time.Hour))
+
+	require.NoError(t, err)
+	require.True(t, replay)
+	require.Equal(t, approved, again)
+}
+
+func TestApplyStatusTransitionLegacyApprovalRequiresReconciliation(t *testing.T) {
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	app := Application{Status: ApplicationStatusApproved, CreatedAt: now, UpdatedAt: now}
+
+	_, replay, err := ApplyStatusTransition(app, ApplicationStatusPendingSanctionsScreening, ApplicationStatusApproved, nil, now.Add(time.Hour))
+
+	require.ErrorIs(t, err, ErrInvalidStatusTransition)
+	require.False(t, replay)
+	require.Nil(t, app.CompletedAt, "ordinary replay must not backfill legacy approval")
 }
 
 func TestApplyStatusTransitionRejectsStaleAndInconsistentState(t *testing.T) {

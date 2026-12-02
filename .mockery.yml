@@ -17,6 +17,7 @@ packages:
       IdentityVerifier:
       SanctionsScreener:
       StatusUpdater:
+      ReviewRecorder:
   github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/internal/application/repository/postgres:
     interfaces:
       TransactorDB:
@@ -43,6 +44,9 @@ packages:
       SubmitIdentityRepository:
       UpdateApplicationStatusRepository:
       GetApplicationIdentityRepository:
+      ReviewApplicationRepository:
+      RecordApplicationReviewRepository:
+      ReviewUpdater:
       IdentitySubmittedSignaler:
         configs:
           - dir: "{{.InterfaceDir}}"
@@ -60,3 +64,11 @@ packages:
     interfaces:
       Client:
       SignalClient:
+      UpdateClient:
+  go.temporal.io/sdk/client:
+    config:
+      dir: internal/application/workflow
+      filename: update_handle_mocks_test.go
+      pkgname: workflow
+    interfaces:
+      WorkflowUpdateHandle:

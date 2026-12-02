@@ -53,7 +53,7 @@ func run() error {
 	httpClient := &http.Client{Transport: transport}
 	application := clients.NewApplication(httpClient, applicationURL)
 	thirdParty := clients.NewThirdParty(httpClient, thirdPartyURL)
-	activityHandlers := activities.New(application, thirdParty, thirdParty, application)
+	activityHandlers := activities.New(application, thirdParty, thirdParty, application, application)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg := platformtemporal.FromEnv()
@@ -69,6 +69,7 @@ func run() error {
 	w.RegisterActivityWithOptions(activityHandlers.VerifyIdentityActivity, activity.RegisterOptions{Name: activities.VerifyIdentityName})
 	w.RegisterActivityWithOptions(activityHandlers.ScreenSanctionsActivity, activity.RegisterOptions{Name: activities.ScreenSanctionsName})
 	w.RegisterActivityWithOptions(activityHandlers.UpdateApplicationStatusActivity, activity.RegisterOptions{Name: activities.UpdateApplicationStatusName})
+	w.RegisterActivityWithOptions(activityHandlers.RecordReviewActivity, activity.RegisterOptions{Name: activities.RecordReviewName})
 	if err := w.Start(); err != nil {
 		return err
 	}

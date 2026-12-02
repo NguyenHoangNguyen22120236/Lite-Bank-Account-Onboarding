@@ -9,6 +9,7 @@ package onboardingv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -1048,11 +1049,140 @@ func (x *GetApplicationIdentityResponse) GetIdentity() *IdentityInfo {
 	return nil
 }
 
+// Internal persistence command. Preserves the public review payload exactly.
+type RecordApplicationReviewRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ApplicationId   string                 `protobuf:"bytes,1,opt,name=application_id,json=applicationId,proto3" json:"application_id,omitempty"`
+	ReviewRequestId string                 `protobuf:"bytes,2,opt,name=review_request_id,json=reviewRequestId,proto3" json:"review_request_id,omitempty"`
+	Decision        HumanReviewDecision    `protobuf:"varint,3,opt,name=decision,proto3,enum=onboarding.v1.HumanReviewDecision" json:"decision,omitempty"`
+	Reason          *string                `protobuf:"bytes,4,opt,name=reason,proto3,oneof" json:"reason,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *RecordApplicationReviewRequest) Reset() {
+	*x = RecordApplicationReviewRequest{}
+	mi := &file_onboarding_v1_application_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordApplicationReviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordApplicationReviewRequest) ProtoMessage() {}
+
+func (x *RecordApplicationReviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onboarding_v1_application_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordApplicationReviewRequest.ProtoReflect.Descriptor instead.
+func (*RecordApplicationReviewRequest) Descriptor() ([]byte, []int) {
+	return file_onboarding_v1_application_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *RecordApplicationReviewRequest) GetApplicationId() string {
+	if x != nil {
+		return x.ApplicationId
+	}
+	return ""
+}
+
+func (x *RecordApplicationReviewRequest) GetReviewRequestId() string {
+	if x != nil {
+		return x.ReviewRequestId
+	}
+	return ""
+}
+
+func (x *RecordApplicationReviewRequest) GetDecision() HumanReviewDecision {
+	if x != nil {
+		return x.Decision
+	}
+	return HumanReviewDecision_HUMAN_REVIEW_DECISION_UNSPECIFIED
+}
+
+func (x *RecordApplicationReviewRequest) GetReason() string {
+	if x != nil && x.Reason != nil {
+		return *x.Reason
+	}
+	return ""
+}
+
+type RecordApplicationReviewResponse struct {
+	state           protoimpl.MessageState     `protogen:"open.v1"`
+	OriginalRequest *ReviewApplicationRequest  `protobuf:"bytes,1,opt,name=original_request,json=originalRequest,proto3" json:"original_request,omitempty"`
+	OriginalResult  *ReviewApplicationResponse `protobuf:"bytes,2,opt,name=original_result,json=originalResult,proto3" json:"original_result,omitempty"`
+	ReviewedAt      *timestamppb.Timestamp     `protobuf:"bytes,3,opt,name=reviewed_at,json=reviewedAt,proto3" json:"reviewed_at,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *RecordApplicationReviewResponse) Reset() {
+	*x = RecordApplicationReviewResponse{}
+	mi := &file_onboarding_v1_application_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordApplicationReviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordApplicationReviewResponse) ProtoMessage() {}
+
+func (x *RecordApplicationReviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onboarding_v1_application_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordApplicationReviewResponse.ProtoReflect.Descriptor instead.
+func (*RecordApplicationReviewResponse) Descriptor() ([]byte, []int) {
+	return file_onboarding_v1_application_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RecordApplicationReviewResponse) GetOriginalRequest() *ReviewApplicationRequest {
+	if x != nil {
+		return x.OriginalRequest
+	}
+	return nil
+}
+
+func (x *RecordApplicationReviewResponse) GetOriginalResult() *ReviewApplicationResponse {
+	if x != nil {
+		return x.OriginalResult
+	}
+	return nil
+}
+
+func (x *RecordApplicationReviewResponse) GetReviewedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReviewedAt
+	}
+	return nil
+}
+
 var File_onboarding_v1_application_proto protoreflect.FileDescriptor
 
 const file_onboarding_v1_application_proto_rawDesc = "" +
 	"\n" +
-	"\x1fonboarding/v1/application.proto\x12\ronboarding.v1\"\xda\x01\n" +
+	"\x1fonboarding/v1/application.proto\x12\ronboarding.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xda\x01\n" +
 	"\fIdentityInfo\x12\x1b\n" +
 	"\tid_number\x18\x01 \x01(\tR\bidNumber\x12\x1b\n" +
 	"\tfull_name\x18\x02 \x01(\tR\bfullName\x12\"\n" +
@@ -1110,7 +1240,18 @@ const file_onboarding_v1_application_proto_rawDesc = "" +
 	"\x1dGetApplicationIdentityRequest\x12%\n" +
 	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\"Y\n" +
 	"\x1eGetApplicationIdentityResponse\x127\n" +
-	"\bidentity\x18\x01 \x01(\v2\x1b.onboarding.v1.IdentityInfoR\bidentity*\xa0\x04\n" +
+	"\bidentity\x18\x01 \x01(\v2\x1b.onboarding.v1.IdentityInfoR\bidentity\"\xdb\x01\n" +
+	"\x1eRecordApplicationReviewRequest\x12%\n" +
+	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\x12*\n" +
+	"\x11review_request_id\x18\x02 \x01(\tR\x0freviewRequestId\x12>\n" +
+	"\bdecision\x18\x03 \x01(\x0e2\".onboarding.v1.HumanReviewDecisionR\bdecision\x12\x1b\n" +
+	"\x06reason\x18\x04 \x01(\tH\x00R\x06reason\x88\x01\x01B\t\n" +
+	"\a_reason\"\x85\x02\n" +
+	"\x1fRecordApplicationReviewResponse\x12R\n" +
+	"\x10original_request\x18\x01 \x01(\v2'.onboarding.v1.ReviewApplicationRequestR\x0foriginalRequest\x12Q\n" +
+	"\x0foriginal_result\x18\x02 \x01(\v2(.onboarding.v1.ReviewApplicationResponseR\x0eoriginalResult\x12;\n" +
+	"\vreviewed_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"reviewedAt*\xa0\x04\n" +
 	"\x11ApplicationStatus\x12\"\n" +
 	"\x1eAPPLICATION_STATUS_UNSPECIFIED\x10\x00\x12/\n" +
 	"+APPLICATION_STATUS_PENDING_TERMS_ACCEPTANCE\x10\x01\x122\n" +
@@ -1133,7 +1274,7 @@ const file_onboarding_v1_application_proto_rawDesc = "" +
 	"\x0eRejectedAtStep\x12 \n" +
 	"\x1cREJECTED_AT_STEP_UNSPECIFIED\x10\x00\x12*\n" +
 	"&REJECTED_AT_STEP_IDENTITY_VERIFICATION\x10\x01\x12!\n" +
-	"\x1dREJECTED_AT_STEP_HUMAN_REVIEW\x10\x022\xe6\x05\n" +
+	"\x1dREJECTED_AT_STEP_HUMAN_REVIEW\x10\x022\xe0\x06\n" +
 	"\x12ApplicationService\x12c\n" +
 	"\x10StartApplication\x12&.onboarding.v1.StartApplicationRequest\x1a'.onboarding.v1.StartApplicationResponse\x12T\n" +
 	"\vAcceptTerms\x12!.onboarding.v1.AcceptTermsRequest\x1a\".onboarding.v1.AcceptTermsResponse\x12]\n" +
@@ -1141,7 +1282,8 @@ const file_onboarding_v1_application_proto_rawDesc = "" +
 	"\x11ReviewApplication\x12'.onboarding.v1.ReviewApplicationRequest\x1a(.onboarding.v1.ReviewApplicationResponse\x12]\n" +
 	"\x0eGetApplication\x12$.onboarding.v1.GetApplicationRequest\x1a%.onboarding.v1.GetApplicationResponse\x12x\n" +
 	"\x17UpdateApplicationStatus\x12-.onboarding.v1.UpdateApplicationStatusRequest\x1a..onboarding.v1.UpdateApplicationStatusResponse\x12u\n" +
-	"\x16GetApplicationIdentity\x12,.onboarding.v1.GetApplicationIdentityRequest\x1a-.onboarding.v1.GetApplicationIdentityResponseBbZ`github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1;onboardingv1b\x06proto3"
+	"\x16GetApplicationIdentity\x12,.onboarding.v1.GetApplicationIdentityRequest\x1a-.onboarding.v1.GetApplicationIdentityResponse\x12x\n" +
+	"\x17RecordApplicationReview\x12-.onboarding.v1.RecordApplicationReviewRequest\x1a..onboarding.v1.RecordApplicationReviewResponseBbZ`github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1;onboardingv1b\x06proto3"
 
 var (
 	file_onboarding_v1_application_proto_rawDescOnce sync.Once
@@ -1156,7 +1298,7 @@ func file_onboarding_v1_application_proto_rawDescGZIP() []byte {
 }
 
 var file_onboarding_v1_application_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_onboarding_v1_application_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_onboarding_v1_application_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_onboarding_v1_application_proto_goTypes = []any{
 	(ApplicationStatus)(0),                  // 0: onboarding.v1.ApplicationStatus
 	(HumanReviewDecision)(0),                // 1: onboarding.v1.HumanReviewDecision
@@ -1176,6 +1318,9 @@ var file_onboarding_v1_application_proto_goTypes = []any{
 	(*UpdateApplicationStatusResponse)(nil), // 15: onboarding.v1.UpdateApplicationStatusResponse
 	(*GetApplicationIdentityRequest)(nil),   // 16: onboarding.v1.GetApplicationIdentityRequest
 	(*GetApplicationIdentityResponse)(nil),  // 17: onboarding.v1.GetApplicationIdentityResponse
+	(*RecordApplicationReviewRequest)(nil),  // 18: onboarding.v1.RecordApplicationReviewRequest
+	(*RecordApplicationReviewResponse)(nil), // 19: onboarding.v1.RecordApplicationReviewResponse
+	(*timestamppb.Timestamp)(nil),           // 20: google.protobuf.Timestamp
 }
 var file_onboarding_v1_application_proto_depIdxs = []int32{
 	0,  // 0: onboarding.v1.StartApplicationResponse.status:type_name -> onboarding.v1.ApplicationStatus
@@ -1190,25 +1335,31 @@ var file_onboarding_v1_application_proto_depIdxs = []int32{
 	2,  // 9: onboarding.v1.UpdateApplicationStatusRequest.rejected_at_step:type_name -> onboarding.v1.RejectedAtStep
 	0,  // 10: onboarding.v1.UpdateApplicationStatusResponse.status:type_name -> onboarding.v1.ApplicationStatus
 	3,  // 11: onboarding.v1.GetApplicationIdentityResponse.identity:type_name -> onboarding.v1.IdentityInfo
-	4,  // 12: onboarding.v1.ApplicationService.StartApplication:input_type -> onboarding.v1.StartApplicationRequest
-	6,  // 13: onboarding.v1.ApplicationService.AcceptTerms:input_type -> onboarding.v1.AcceptTermsRequest
-	8,  // 14: onboarding.v1.ApplicationService.SubmitIdentity:input_type -> onboarding.v1.SubmitIdentityRequest
-	10, // 15: onboarding.v1.ApplicationService.ReviewApplication:input_type -> onboarding.v1.ReviewApplicationRequest
-	12, // 16: onboarding.v1.ApplicationService.GetApplication:input_type -> onboarding.v1.GetApplicationRequest
-	14, // 17: onboarding.v1.ApplicationService.UpdateApplicationStatus:input_type -> onboarding.v1.UpdateApplicationStatusRequest
-	16, // 18: onboarding.v1.ApplicationService.GetApplicationIdentity:input_type -> onboarding.v1.GetApplicationIdentityRequest
-	5,  // 19: onboarding.v1.ApplicationService.StartApplication:output_type -> onboarding.v1.StartApplicationResponse
-	7,  // 20: onboarding.v1.ApplicationService.AcceptTerms:output_type -> onboarding.v1.AcceptTermsResponse
-	9,  // 21: onboarding.v1.ApplicationService.SubmitIdentity:output_type -> onboarding.v1.SubmitIdentityResponse
-	11, // 22: onboarding.v1.ApplicationService.ReviewApplication:output_type -> onboarding.v1.ReviewApplicationResponse
-	13, // 23: onboarding.v1.ApplicationService.GetApplication:output_type -> onboarding.v1.GetApplicationResponse
-	15, // 24: onboarding.v1.ApplicationService.UpdateApplicationStatus:output_type -> onboarding.v1.UpdateApplicationStatusResponse
-	17, // 25: onboarding.v1.ApplicationService.GetApplicationIdentity:output_type -> onboarding.v1.GetApplicationIdentityResponse
-	19, // [19:26] is the sub-list for method output_type
-	12, // [12:19] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	1,  // 12: onboarding.v1.RecordApplicationReviewRequest.decision:type_name -> onboarding.v1.HumanReviewDecision
+	10, // 13: onboarding.v1.RecordApplicationReviewResponse.original_request:type_name -> onboarding.v1.ReviewApplicationRequest
+	11, // 14: onboarding.v1.RecordApplicationReviewResponse.original_result:type_name -> onboarding.v1.ReviewApplicationResponse
+	20, // 15: onboarding.v1.RecordApplicationReviewResponse.reviewed_at:type_name -> google.protobuf.Timestamp
+	4,  // 16: onboarding.v1.ApplicationService.StartApplication:input_type -> onboarding.v1.StartApplicationRequest
+	6,  // 17: onboarding.v1.ApplicationService.AcceptTerms:input_type -> onboarding.v1.AcceptTermsRequest
+	8,  // 18: onboarding.v1.ApplicationService.SubmitIdentity:input_type -> onboarding.v1.SubmitIdentityRequest
+	10, // 19: onboarding.v1.ApplicationService.ReviewApplication:input_type -> onboarding.v1.ReviewApplicationRequest
+	12, // 20: onboarding.v1.ApplicationService.GetApplication:input_type -> onboarding.v1.GetApplicationRequest
+	14, // 21: onboarding.v1.ApplicationService.UpdateApplicationStatus:input_type -> onboarding.v1.UpdateApplicationStatusRequest
+	16, // 22: onboarding.v1.ApplicationService.GetApplicationIdentity:input_type -> onboarding.v1.GetApplicationIdentityRequest
+	18, // 23: onboarding.v1.ApplicationService.RecordApplicationReview:input_type -> onboarding.v1.RecordApplicationReviewRequest
+	5,  // 24: onboarding.v1.ApplicationService.StartApplication:output_type -> onboarding.v1.StartApplicationResponse
+	7,  // 25: onboarding.v1.ApplicationService.AcceptTerms:output_type -> onboarding.v1.AcceptTermsResponse
+	9,  // 26: onboarding.v1.ApplicationService.SubmitIdentity:output_type -> onboarding.v1.SubmitIdentityResponse
+	11, // 27: onboarding.v1.ApplicationService.ReviewApplication:output_type -> onboarding.v1.ReviewApplicationResponse
+	13, // 28: onboarding.v1.ApplicationService.GetApplication:output_type -> onboarding.v1.GetApplicationResponse
+	15, // 29: onboarding.v1.ApplicationService.UpdateApplicationStatus:output_type -> onboarding.v1.UpdateApplicationStatusResponse
+	17, // 30: onboarding.v1.ApplicationService.GetApplicationIdentity:output_type -> onboarding.v1.GetApplicationIdentityResponse
+	19, // 31: onboarding.v1.ApplicationService.RecordApplicationReview:output_type -> onboarding.v1.RecordApplicationReviewResponse
+	24, // [24:32] is the sub-list for method output_type
+	16, // [16:24] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_onboarding_v1_application_proto_init() }
@@ -1220,13 +1371,14 @@ func file_onboarding_v1_application_proto_init() {
 	file_onboarding_v1_application_proto_msgTypes[7].OneofWrappers = []any{}
 	file_onboarding_v1_application_proto_msgTypes[10].OneofWrappers = []any{}
 	file_onboarding_v1_application_proto_msgTypes[11].OneofWrappers = []any{}
+	file_onboarding_v1_application_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onboarding_v1_application_proto_rawDesc), len(file_onboarding_v1_application_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

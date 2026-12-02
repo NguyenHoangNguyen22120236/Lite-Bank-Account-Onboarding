@@ -93,6 +93,13 @@ func readApplication(ctx context.Context, operation string, row pgx.Row) (domain
 	if !app.Status.Valid() || (app.RejectedAtStep != nil && !app.RejectedAtStep.Valid()) {
 		return domain.Application{}, fmt.Errorf("%s: %w", operation, repository.ErrDatabase)
 	}
+	// pgx decodes timestamptz in the process timezone; expose canonical UTC
+	// consistently with domain construction and the immutable review record.
+	app.CreatedAt, app.UpdatedAt = app.CreatedAt.UTC(), app.UpdatedAt.UTC()
+	if app.CompletedAt != nil {
+		completed := app.CompletedAt.UTC()
+		app.CompletedAt = &completed
+	}
 	return app, nil
 }
 

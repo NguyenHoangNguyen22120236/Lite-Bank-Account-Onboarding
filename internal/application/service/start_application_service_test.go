@@ -56,7 +56,7 @@ func TestStartApplicationStartupReplay(t *testing.T) {
 			create := repo.EXPECT().Create(ctx, mock.Anything).Return(repository.ErrDuplicateRequestID).Once()
 			lookup := repo.EXPECT().GetByRequestID(ctx, app.RequestID).Return(app, nil).Once()
 			mock.InOrder(create, lookup)
-			if status != domain.ApplicationStatusCompleted && status != domain.ApplicationStatusRejected && status != domain.ApplicationStatusFailedTechnical {
+			if status != domain.ApplicationStatusApproved && status != domain.ApplicationStatusCompleted && status != domain.ApplicationStatusRejected && status != domain.ApplicationStatusFailedTechnical {
 				start := starter.EXPECT().EnsureStarted(ctx, app.ApplicationID.String(), app.TemporalWorkflowID).Return(WorkflowStartEstablished, nil).Once()
 				refresh := repo.EXPECT().GetByRequestID(ctx, app.RequestID).Return(app, nil).Once()
 				mock.InOrder(lookup, start, refresh)
@@ -106,6 +106,8 @@ func TestStartApplicationStartupReconciliation(t *testing.T) {
 		{"concurrent completion", WorkflowStartEstablished, domain.ApplicationStatusCompleted, nil, nil},
 		{"completed consistent", WorkflowStartCompleted, domain.ApplicationStatusCompleted, nil, nil},
 		{"completed rejection", WorkflowStartCompleted, domain.ApplicationStatusRejected, nil, nil},
+		{"completed approval", WorkflowStartCompleted, domain.ApplicationStatusApproved, nil, nil},
+		{"completed technical failure inconsistent", WorkflowStartCompleted, domain.ApplicationStatusFailedTechnical, nil, ErrWorkflowStateInconsistent},
 		{"completed inconsistent", WorkflowStartCompleted, domain.ApplicationStatusPendingTermsAcceptance, nil, ErrWorkflowStateInconsistent},
 		{"closed unsuccessful", WorkflowStartClosedUnsuccessfully, domain.ApplicationStatusPendingTermsAcceptance, nil, ErrWorkflowClosed},
 		{"refresh failure", WorkflowStartEstablished, domain.ApplicationStatusPendingTermsAcceptance, repository.ErrDatabase, repository.ErrDatabase},

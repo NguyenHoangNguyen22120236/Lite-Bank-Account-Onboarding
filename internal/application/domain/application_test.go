@@ -22,7 +22,7 @@ func TestApplicationStatusTerminal(t *testing.T) {
 		{ApplicationStatusPendingIdentityVerification, false},
 		{ApplicationStatusPendingSanctionsScreening, false},
 		{ApplicationStatusPendingHumanReview, false},
-		{ApplicationStatusApproved, false},
+		{ApplicationStatusApproved, true},
 		{ApplicationStatusPendingAccountCreation, false},
 		{ApplicationStatusPendingWorkflowStart, false},
 		{"", false},

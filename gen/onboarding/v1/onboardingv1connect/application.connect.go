@@ -54,6 +54,9 @@ const (
 	// ApplicationServiceGetApplicationIdentityProcedure is the fully-qualified name of the
 	// ApplicationService's GetApplicationIdentity RPC.
 	ApplicationServiceGetApplicationIdentityProcedure = "/onboarding.v1.ApplicationService/GetApplicationIdentity"
+	// ApplicationServiceRecordApplicationReviewProcedure is the fully-qualified name of the
+	// ApplicationService's RecordApplicationReview RPC.
+	ApplicationServiceRecordApplicationReviewProcedure = "/onboarding.v1.ApplicationService/RecordApplicationReview"
 )
 
 // ApplicationServiceClient is a client for the onboarding.v1.ApplicationService service.
@@ -66,6 +69,8 @@ type ApplicationServiceClient interface {
 	UpdateApplicationStatus(context.Context, *connect.Request[v1.UpdateApplicationStatusRequest]) (*connect.Response[v1.UpdateApplicationStatusResponse], error)
 	// Internal owned-data read for future Activities. Does not advance application state.
 	GetApplicationIdentity(context.Context, *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error)
+	// Internal atomic review audit, request/result, and terminal persistence.
+	RecordApplicationReview(context.Context, *connect.Request[v1.RecordApplicationReviewRequest]) (*connect.Response[v1.RecordApplicationReviewResponse], error)
 }
 
 // NewApplicationServiceClient constructs a client for the onboarding.v1.ApplicationService service.
@@ -121,6 +126,12 @@ func NewApplicationServiceClient(httpClient connect.HTTPClient, baseURL string, 
 			connect.WithSchema(applicationServiceMethods.ByName("GetApplicationIdentity")),
 			connect.WithClientOptions(opts...),
 		),
+		recordApplicationReview: connect.NewClient[v1.RecordApplicationReviewRequest, v1.RecordApplicationReviewResponse](
+			httpClient,
+			baseURL+ApplicationServiceRecordApplicationReviewProcedure,
+			connect.WithSchema(applicationServiceMethods.ByName("RecordApplicationReview")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -133,6 +144,7 @@ type applicationServiceClient struct {
 	getApplication          *connect.Client[v1.GetApplicationRequest, v1.GetApplicationResponse]
 	updateApplicationStatus *connect.Client[v1.UpdateApplicationStatusRequest, v1.UpdateApplicationStatusResponse]
 	getApplicationIdentity  *connect.Client[v1.GetApplicationIdentityRequest, v1.GetApplicationIdentityResponse]
+	recordApplicationReview *connect.Client[v1.RecordApplicationReviewRequest, v1.RecordApplicationReviewResponse]
 }
 
 // StartApplication calls onboarding.v1.ApplicationService.StartApplication.
@@ -170,6 +182,11 @@ func (c *applicationServiceClient) GetApplicationIdentity(ctx context.Context, r
 	return c.getApplicationIdentity.CallUnary(ctx, req)
 }
 
+// RecordApplicationReview calls onboarding.v1.ApplicationService.RecordApplicationReview.
+func (c *applicationServiceClient) RecordApplicationReview(ctx context.Context, req *connect.Request[v1.RecordApplicationReviewRequest]) (*connect.Response[v1.RecordApplicationReviewResponse], error) {
+	return c.recordApplicationReview.CallUnary(ctx, req)
+}
+
 // ApplicationServiceHandler is an implementation of the onboarding.v1.ApplicationService service.
 type ApplicationServiceHandler interface {
 	StartApplication(context.Context, *connect.Request[v1.StartApplicationRequest]) (*connect.Response[v1.StartApplicationResponse], error)
@@ -180,6 +197,8 @@ type ApplicationServiceHandler interface {
 	UpdateApplicationStatus(context.Context, *connect.Request[v1.UpdateApplicationStatusRequest]) (*connect.Response[v1.UpdateApplicationStatusResponse], error)
 	// Internal owned-data read for future Activities. Does not advance application state.
 	GetApplicationIdentity(context.Context, *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error)
+	// Internal atomic review audit, request/result, and terminal persistence.
+	RecordApplicationReview(context.Context, *connect.Request[v1.RecordApplicationReviewRequest]) (*connect.Response[v1.RecordApplicationReviewResponse], error)
 }
 
 // NewApplicationServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -231,6 +250,12 @@ func NewApplicationServiceHandler(svc ApplicationServiceHandler, opts ...connect
 		connect.WithSchema(applicationServiceMethods.ByName("GetApplicationIdentity")),
 		connect.WithHandlerOptions(opts...),
 	)
+	applicationServiceRecordApplicationReviewHandler := connect.NewUnaryHandler(
+		ApplicationServiceRecordApplicationReviewProcedure,
+		svc.RecordApplicationReview,
+		connect.WithSchema(applicationServiceMethods.ByName("RecordApplicationReview")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/onboarding.v1.ApplicationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ApplicationServiceStartApplicationProcedure:
@@ -247,6 +272,8 @@ func NewApplicationServiceHandler(svc ApplicationServiceHandler, opts ...connect
 			applicationServiceUpdateApplicationStatusHandler.ServeHTTP(w, r)
 		case ApplicationServiceGetApplicationIdentityProcedure:
 			applicationServiceGetApplicationIdentityHandler.ServeHTTP(w, r)
+		case ApplicationServiceRecordApplicationReviewProcedure:
+			applicationServiceRecordApplicationReviewHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -282,4 +309,8 @@ func (UnimplementedApplicationServiceHandler) UpdateApplicationStatus(context.Co
 
 func (UnimplementedApplicationServiceHandler) GetApplicationIdentity(context.Context, *connect.Request[v1.GetApplicationIdentityRequest]) (*connect.Response[v1.GetApplicationIdentityResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("onboarding.v1.ApplicationService.GetApplicationIdentity is not implemented"))
+}
+
+func (UnimplementedApplicationServiceHandler) RecordApplicationReview(context.Context, *connect.Request[v1.RecordApplicationReviewRequest]) (*connect.Response[v1.RecordApplicationReviewResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("onboarding.v1.ApplicationService.RecordApplicationReview is not implemented"))
 }

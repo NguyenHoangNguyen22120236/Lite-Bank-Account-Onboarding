@@ -70,6 +70,10 @@ func rpcOperation(procedure string) string {
 		return "update_application_status"
 	case onboardingv1connect.ApplicationServiceGetApplicationIdentityProcedure:
 		return "get_application_identity"
+	case onboardingv1connect.ApplicationServiceReviewApplicationProcedure:
+		return "review_application"
+	case onboardingv1connect.ApplicationServiceRecordApplicationReviewProcedure:
+		return "record_application_review"
 	default:
 		return procedure
 	}
