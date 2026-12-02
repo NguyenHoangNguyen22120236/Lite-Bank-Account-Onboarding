@@ -1,12 +1,9 @@
 # Onboarding sequences
 
-Diagrams describe the approved PR 17 target unless labeled otherwise. PR 16.1 is
-documentation only. PR 17 remains the final core business implementation PR.
-Current PR 16 implements startup, terms/identity Signals, verification, screening,
-and separate conditional status Activities. Identity rejection completes after
-persistence; APPROVED and PENDING_HUMAN_REVIEW both wait durably. APPROVED currently
-has NULL completed_at. Human review Updates and terminal approval closure are PR 17
-work. Expiration is optional later work; no timer is part of these core sequences.
+Diagrams describe PR 17, the final core business implementation PR. Confirmed
+sanctions clearance closes at terminal APPROVED; matches wait for review Updates.
+Both review outcomes atomically persist audit/request/result and terminal fields.
+Accepted handlers finish before normal closure. Expiration is outside scope.
 
 ## Creation and customer actions
 
@@ -46,10 +43,10 @@ sequenceDiagram
     Note over W: Process only after both committed actions are established
 ```
 
-This sequence is already implemented, except review handler registration is PR 17.
+This sequence and early review handler registration are implemented.
 Startup never changes business status. Exact nonterminal action replay repeats
-Signal delivery without business writes; terminal replay skips it. PR 17 must
-include APPROVED in terminal suppression. Temporal acceptance is not processing.
+Signal delivery without business writes; terminal replay, including APPROVED,
+skips it. Temporal acceptance is not processing.
 Errors after commit preserve data and require exact retry or reconciliation. No
 Temporal/provider call runs inside a database transaction; there is no delivery
 store or automatic recovery. Early/reordered Signals are buffered; duplicates
@@ -91,7 +88,7 @@ sequenceDiagram
             A->>Main: Conditional approval including completed_at
             Main-->>A: Persisted
             A-->>W: Persistence confirmed
-            Note over W: PR 17 closes; current PR 16 waits with NULL completed_at
+            Note over W: Close after confirmed terminal approval
         else Match
             W->>A: Persist PENDING_HUMAN_REVIEW
             A->>Main: Conditional transition
@@ -148,8 +145,8 @@ acceptance. A timeout after acceptance is uncertain: retry the same ID/payload.
 
 Exact replay returns the original durable result, including after Workflow closure;
 changed payload under the same ID conflicts. Main BE must resolve durable replay
-without requiring a live Update handler. The precise persistence/read contracts
-remain PR 17 design work. Temporal deduplication alone cannot satisfy durable replay.
+without requiring a live Update handler. RecordApplicationReview persists the
+record; Main BE repository reads resolve replay. Temporal deduplication alone cannot satisfy durable replay.
 All accepted handlers must finish before closure, including concurrent handlers.
 
 ## Startup retry (implemented)
@@ -180,8 +177,8 @@ sequenceDiagram
 
 Without retry, the commit-to-start gap can remain indefinitely. Retained closed
 executions are not recreated; nonterminal history loss needs reconciliation.
-PR 17 must align terminal detection and successful-closure reconciliation with
-APPROVED; current code recognizes COMPLETED/REJECTED for successful closure.
+Terminal replay includes APPROVED; successful-closure reconciliation accepts
+APPROVED, REJECTED and legacy COMPLETED, but not FAILED_TECHNICAL.
 Legacy enum values remain unchanged, with no new legacy transitions. Existing
-PR 16 histories and APPROVED rows need an explicit compatibility/reconciliation
-plan before PR 17 deployment; no automatic migration, reset, or restart is supplied.
+PR 16 histories and legacy APPROVED rows require an explicitly approved disposition
+before fresh-execution rollout; no automatic backfill, reset, or restart is supplied.

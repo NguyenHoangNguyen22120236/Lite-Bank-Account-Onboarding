@@ -54,7 +54,7 @@ func (s *StartApplicationService) startWorkflow(ctx context.Context, app domain.
 		s.logger.Log(ctx, slog.LevelDebug, "Workflow startup established", "application_id", app.ApplicationID.String())
 		return current, nil
 	case WorkflowStartCompleted:
-		if current.Status == domain.ApplicationStatusCompleted || current.Status == domain.ApplicationStatusRejected {
+		if current.Status == domain.ApplicationStatusApproved || current.Status == domain.ApplicationStatusCompleted || current.Status == domain.ApplicationStatusRejected {
 			return current, nil
 		}
 		return domain.Application{}, fmt.Errorf("validate workflow state: %w", ErrWorkflowStateInconsistent)

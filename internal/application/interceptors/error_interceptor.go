@@ -35,6 +35,8 @@ func (*responseMappingError) Error() string {
 
 // Rules are scoped to each RPC to preserve existing mapping precedence.
 var procedureErrorMappings = map[string][]errorMapping{
+	onboardingv1connect.ApplicationServiceReviewApplicationProcedure:       reviewErrorMappings(),
+	onboardingv1connect.ApplicationServiceRecordApplicationReviewProcedure: reviewErrorMappings(),
 	onboardingv1connect.ApplicationServiceUpdateApplicationStatusProcedure: {
 		{service.ErrInvalidApplicationID, connect.CodeInvalidArgument, service.ErrInvalidApplicationID},
 		{domain.ErrInvalidStatusUpdate, connect.CodeInvalidArgument, domain.ErrInvalidStatusUpdate},
@@ -71,6 +73,17 @@ var procedureErrorMappings = map[string][]errorMapping{
 		{service.ErrIdentitySignalReconciliation, connect.CodeFailedPrecondition, service.ErrIdentitySignalReconciliation},
 		{service.ErrIdentitySignalDelivery, connect.CodeInternal, service.ErrIdentitySignalDelivery},
 	},
+}
+
+func reviewErrorMappings() []errorMapping {
+	return []errorMapping{
+		{domain.ErrInvalidReview, connect.CodeInvalidArgument, domain.ErrInvalidReview},
+		{domain.ErrConflictingReview, connect.CodeAlreadyExists, domain.ErrConflictingReview},
+		{domain.ErrInvalidReviewState, connect.CodeFailedPrecondition, domain.ErrInvalidReviewState},
+		{repository.ErrNotFound, connect.CodeNotFound, repository.ErrNotFound},
+		{service.ErrReviewReconciliation, connect.CodeFailedPrecondition, service.ErrReviewReconciliation},
+		{service.ErrReviewUnavailable, connect.CodeUnavailable, service.ErrReviewUnavailable},
+	}
 }
 
 // ErrorInterceptor translates application failures into safe RPC responses.

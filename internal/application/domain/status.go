@@ -23,8 +23,6 @@ func ValidateStatusTransition(expected, target ApplicationStatus, step *Rejected
 			(target == ApplicationStatusRejected && *step == RejectedAtStepIdentityVerification)
 	case ApplicationStatusPendingSanctionsScreening:
 		allowed = target == ApplicationStatusApproved || target == ApplicationStatusPendingHumanReview || target == ApplicationStatusFailedTechnical
-	case ApplicationStatusApproved:
-		allowed = target == ApplicationStatusPendingAccountCreation
 	}
 	if !allowed {
 		return ErrInvalidStatusTransition

@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.19.0] - 2026-12-02
+
+Human Review and Terminal Onboarding (PR 17).
+
+### Added
+
+- Implement ReviewApplication through a Temporal Update with stable review_request_id identity, eligibility validation, competing-decision reservation, and durable result confirmation.
+- Add RecordApplicationReview and RecordReviewActivity. Persist the immutable review audit, original request/result, terminal application status, completed_at, and rejection metadata atomically through a service-owned transaction.
+- Add migration 00002_application_reviews.sql with application/request uniqueness and review integrity constraints. Extend Protobuf contracts and generated Connect bindings without changing existing enum numbers.
+- Add domain, service, PostgreSQL integration, adapter, Activity, client, and workflow tests for review validation, replay, concurrency, persistence failures, and Update lifecycle behavior.
+
+### Changed
+
+- Make APPROVED terminal, block approval-to-account-creation transitions, preserve terminal timestamps on replay, and recognize approved workflow closure during startup reconciliation.
+- Close normally after confirmed terminal persistence and accepted Update handler completion. Keep uncertain persistence unresolved rather than replacing it with FAILED_TECHNICAL.
+- Support exact review replay after workflow closure. Caller timeout does not cancel an accepted Update; retry the identical request ID and payload.
+- Normalize repository application timestamps to UTC. Extend review error mapping, sanitized logging, constructor wiring, and generated dependency mocks.
+- Consolidate Activity implementations and tests, share Activity timeout/retry options, and name the Temporal Update adapter Updater.
+- Update architecture, database, flow, sequence, retry, API, and release documentation.
+
+### Limitations
+
+- Fresh executions only. Inventory PR 16 histories and legacy approved rows and separately approve their reconciliation before deployment; no history migration/reset, backfill, or automatic restart is included.
+- Authentication/authorization, GetApplication implementation, account creation, notifications, and expiration remain outside this implementation.
+
+### Verification
+
+- Targeted workflow, Activity, client, and Temporal adapter tests and vet passed during the refactors. The live Temporal Update integration test passed during adapter renaming.
+- Full release verification, PostgreSQL integration, and race-test results have not been established by this documentation update. The current CI coverage-check script contains malformed text and needs correction before merge.
+- This release-documentation update changes only VERSION, README.md, and CHANGELOG; application tests were not rerun for these prose edits.
+
 ## [0.18.0] - 2026-12-01
 
 Sanctions Screening Activity (PR 16).

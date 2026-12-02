@@ -14,11 +14,12 @@ TermsAccepted followed by IdentitySubmitted. PR 14 verifies persisted identity
 inside one Activity, then persists the transition in a separate Activity.
 PR 16 screens sanctions after confirmed pending-sanctions persistence, then persists
 APPROVED for clear=true or PENDING_HUMAN_REVIEW for clear=false in a separate
-Activity. In current PR 16 both outcomes wait durably; identity mismatch rejects
-and completes successfully only after persistence. Updates, automatic delivery
-recovery, and expiry are absent. PR 13 supplies restricted UpdateApplicationStatus
+Activity. PR 17 makes APPROVED terminal with completed_at and closes after confirmed
+persistence; sanctions matches wait for human review Updates. Identity mismatch
+rejects and completes successfully only after persistence. Automatic delivery
+recovery and expiry are absent. PR 13 supplies restricted UpdateApplicationStatus
 and GetApplicationIdentity APIs used by these Activities. ReviewApplication and
-GetApplication remain Unimplemented. Account is a
+internal RecordApplicationReview are implemented; GetApplication remains Unimplemented. Account is a
 placeholder; VerifyIdentity uses immutable synthetic fixtures. PR 15 implements
 ScreenSanctions through its own use-case service and consumer-owned provider
 port. Its stateless mock matches only synthetic IDs 000000000002 and 000000000005.
@@ -68,7 +69,7 @@ depend on PostgreSQL drivers or Temporal SDK clients.
 StartApplicationService owns creation and startup through WorkflowStarter;
 AcceptTermsService owns terms acceptance and its TermsAcceptedSignaler port;
 SubmitIdentityService owns identity persistence and its IdentitySubmittedSignaler port.
-The planned ReviewApplicationService validates requests and submits the Update;
+ReviewApplicationService validates requests and submits the Update;
 a review-recording use case persists the accepted decision. Authentication and
 authorization are outside scope. Status use cases validate domain
 decisions before writing. Each consumer defines only its required repository and
@@ -79,7 +80,7 @@ ApplicationRepository owns Application aggregate persistence, including identity
 and terms, even across multiple implementation files. Repositories own SQL,
 mapping, locking, constraints, and sanitized error classification, not business
 decisions. There is no delivery store or dispatcher.
-Main BE owns review audit; its precise aggregate boundary remains to be designed.
+Main BE owns review audit within the Application aggregate and its repository.
 
 Related aggregate changes commit atomically through the
 service-owned Transactor.WithinTx callback and the same transaction context.
@@ -130,7 +131,7 @@ nonterminal acceptance replay resends without business writes; terminal replay
 skips delivery. Failed/uncertain delivery never rolls back acceptance. Retry the
 same application_id/term_id; no eventual delivery or autonomous recovery is promised.
 Missing/closed targets require reconciliation, never SignalWithStart. Human review
-Updates remain PR 17 work; expiration is optional later work.
+Updates use the PR 17 review path below; expiration remains outside scope.
 
 The v1 payload is application_id, event_id, version=1, and term_id. The Signal
 name TermsAccepted supplies the type; (application_id, term_id) references the
@@ -207,15 +208,14 @@ preserves timestamps. Later progression, conflicting metadata, terminal writes,
 and inconsistent lifecycle metadata fail without repair. No transition ledger or
 historical request identity is stored.
 
-Current PR 16 edges are verification to screening/rejection/technical failure, screening
-to approval/human review/technical failure, and approval to pending account creation.
+Current edges are verification to screening/rejection/technical failure and screening
+to approval/human review/technical failure. Approval has no outgoing edge.
 Identity rejection requires IDENTITY_VERIFICATION metadata. Technical failure is
 limited to verification and screening; callers must exhaust appropriate retries
 before requesting it. Human review outcomes require PR 17 dedicated atomic
-persistence and cannot use this generic API. The account edge is obsolete and must
-be blocked in PR 17. REJECTED and FAILED_TECHNICAL set completed_at equal to
-updated_at. Other current targets, including APPROVED, keep it NULL. PR 17 must
-persist completed_at for APPROVED and remove its outgoing transition.
+persistence and cannot use this generic API. The obsolete account edge
+is blocked. APPROVED, REJECTED and FAILED_TECHNICAL set completed_at equal to
+updated_at. Nonterminal targets keep it NULL.
 See [API behavior](../../api/api-design/api-docs.md) for the matrix and error codes.
 
 GetApplicationIdentityService uses a consumer-owned GetIdentity interface implemented
@@ -275,34 +275,41 @@ Do not disguise abandonment as rejection or technical failure. Any separately
 approved expiry outcome must also persist completed_at. No expiration outcome
 is added to the core lifecycle by this PR.
 
-## Remaining implementation decisions
+## Rollout and reconciliation (PR 17)
 
-See db.md for the mismatch inventory and retry-policy.md for bounded Activity
-budgets. PR 17 must define review aggregate/schema and internal persistence
-contracts while preserving atomic audit/request-result persistence and exact replay.
-No user/banker management or authenticated reviewer propagation is required.
+PR 17 supports fresh executions only. Do not deploy this Worker onto retained
+PR 16 histories, replay them, or reset them into this implementation. There is no
+GetVersion migration branch. Before replacement, inventory all runs and legacy
+application rows and obtain an explicit disposition for every PR 16 execution.
+Termination alone cannot repair persisted state. No reset, termination, restart,
+backfill, or deletion is performed automatically.
 
-Retain every protobuf enum number and database enum value. COMPLETED (8),
-PENDING_WORKFLOW_START (9), and PENDING_ACCOUNT_CREATION (10) are legacy values
-and must not be new transition targets. Existing rows are not rewritten here.
-Current Terminal() excludes APPROVED and includes legacy COMPLETED; startup accepts
-successful closure only with COMPLETED or REJECTED. PR 17 must align terminal
-guards, startup/Signal replay suppression, successful-closure checks, and tests.
-Existing APPROVED rows have NULL completed_at and running PR 16 Workflows. Define
-their reconciliation and PR 17 history compatibility/rollout before deployment;
-PR 16's fresh-run policy does not establish PR 17 compatibility. No migration,
-automatic reset, restart, or data repair is authorized by this documentation PR.
+The additive review migration and Main BE internal RPC must be deployed before
+the new Worker. Admit fresh traffic only after the compatibility gate is approved.
+Keep all enum numbers and values. COMPLETED remains readable and terminal;
+PENDING_WORKFLOW_START and PENDING_ACCOUNT_CREATION are never new targets.
+Existing APPROVED rows with NULL completed_at remain untouched: terminal replay
+skips startup and Signals; mutation paths reject inconsistent lifecycle metadata.
+Any backfill or legacy-state repair requires a separate reviewed operation.
 
-Normal closure requires confirmed terminal persistence and finished accepted
-Update handlers. Confirmed FAILED_TECHNICAL retains sanitized Workflow failure.
-Unresolved persistence requires reconciliation without claiming an outcome.
-PR 11 adds command-free identity consumption and Await, without GetVersion,
-workflow reset/restart, or data migration. Historical replay tests were outside
-PR 11's scope; those tests did not establish deployed-execution compatibility.
-Those historical PR 11 notes do not authorize retaining old runs for PR 16;
-the fresh-executions-only rollout above applies. Exact customer-action replay can
-redeliver committed facts, but cannot migrate an old execution. Reconcile missing
-history or inconsistent data operationally.
-Retain duplicate-start policies for retained executions and use terminal
-application state to block terminal replay. Nonterminal history loss remains an
-operational reconciliation risk.
+ReviewApplicationService bounds its entire operation to the earlier caller deadline
+or ten seconds. It resolves durable replay first, then submits the Update and
+verifies the durable original request/result again before confirmation. Temporal
+can deduplicate changed payloads, so its cached result alone cannot authorize
+success. RecordApplicationReviewService owns the parent-lock transaction;
+application_reviews is the single immutable audit/request/result table.
+
+The review Activity has ten-second attempts, a sixty-second total budget, and at
+most three attempts with 1s initial backoff, coefficient 2, and 10s maximum interval.
+All retries preserve the exact command. Exhaustion or an inconsistent acknowledgment
+finishes the accepted handler with ReviewPersistenceUnresolved, then fails the
+Workflow after all accepted handlers finish. The reservation is never released and
+FAILED_TECHNICAL is never written for uncertain review persistence. If the commit
+actually succeeded, public exact replay still returns the durable result after
+closure; otherwise operational reconciliation is required.
+
+External cancellation can interrupt handlers and does not prove rollback. Normal
+closure requires confirmed persistence and AllHandlersFinished. Existing bounded
+processing failures retain sanitized Workflow failure after confirmed technical
+failure persistence. Missing nonterminal history still requires reconciliation;
+Workflow IDs are not permanent deduplication after retention.

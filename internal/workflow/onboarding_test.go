@@ -236,7 +236,7 @@ func TestOnboardingRemainsWaitingAndSupportsCancellation(t *testing.T) {
 	}{
 		{name: "waiting for terms"},
 		{name: "waiting for identity", termsAccepted: true},
-		{name: "waiting after identity", termsAccepted: true, identitySubmitted: true},
+		{name: "waiting for human review", termsAccepted: true, identitySubmitted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite
@@ -251,7 +251,7 @@ func TestOnboardingRemainsWaitingAndSupportsCancellation(t *testing.T) {
 				env.RegisterActivityWithOptions(func(context.Context, string) (bool, error) { return true, nil }, activity.RegisterOptions{Name: "ScreenSanctionsActivity"})
 				env.OnActivity("VerifyIdentityActivity", mock.Anything, id).Return(true, nil).Once()
 				env.OnActivity("UpdateApplicationStatusActivity", mock.Anything, mock.Anything).Return(nil).Twice()
-				env.OnActivity("ScreenSanctionsActivity", mock.Anything, id).Return(true, nil).Once()
+				env.OnActivity("ScreenSanctionsActivity", mock.Anything, id).Return(false, nil).Once()
 				env.RegisterDelayedCallback(func() { env.SignalWorkflow("IdentitySubmitted", identityEvent(t, id)) }, time.Hour)
 			}
 			env.RegisterDelayedCallback(func() {
@@ -286,7 +286,7 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 		wait                 bool
 		wantError            bool
 	}{
-		{name: "verified waits after persistence", verified: true, target: screening, verifyCalls: 1, statusCalls: 1, wait: true},
+		{name: "verified completes after sanctions clearance", verified: true, target: screening, verifyCalls: 1, statusCalls: 1, wait: true},
 		{name: "business rejection completes", target: rejected, verifyCalls: 1, statusCalls: 1},
 		{name: "transient verification recovers", verificationFailures: 2, verificationError: transient, target: rejected, verifyCalls: 3, statusCalls: 1},
 		{name: "verification exhausted persists technical failure", verificationFailures: 3, verificationError: transient, target: failed, verifyCalls: 3, statusCalls: 1, wantError: true},
@@ -368,11 +368,8 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 				env.SignalWorkflow(TermsAccepted, termsEvent(t, id, "v1"))
 				env.SignalWorkflow(TermsAccepted, termsEvent(t, id, "v1"))
 			}, time.Second)
-			// Also bounds the legacy implementation's intentional wait during Red.
+			// Bound any unexpected durable wait.
 			env.RegisterDelayedCallback(func() {
-				if tc.wait {
-					require.False(t, env.IsWorkflowCompleted())
-				}
 				env.CancelWorkflow()
 			}, time.Minute)
 
@@ -388,7 +385,7 @@ func TestOnboardingIdentityOutcomesAndRetries(t *testing.T) {
 			}
 			require.Equal(t, tc.statusCalls, statusCalls)
 			if tc.wait {
-				require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
+				require.NoError(t, env.GetWorkflowError())
 			} else if tc.wantError {
 				require.Error(t, env.GetWorkflowError())
 				if !temporal.IsCanceledError(tc.verificationError) {
@@ -454,7 +451,7 @@ func TestOnboardingSanctionsOutcomesAndFailures(t *testing.T) {
 		failureType    string
 		canceled       bool
 	}{
-		{name: "clear persists approval and waits", clear: true, target: approved, screenCalls: 1, statusCalls: 1},
+		{name: "clear persists approval and completes", clear: true, target: approved, screenCalls: 1, statusCalls: 1},
 		{name: "match persists review and waits", target: review, screenCalls: 1, statusCalls: 1},
 		{name: "transient screening recovers", clear: true, screenFailures: 1, screenError: transient, target: approved, screenCalls: 2, statusCalls: 1},
 		{name: "screening exhausted persists technical failure", screenFailures: 3, screenError: transient, target: failed, screenCalls: 3, statusCalls: 1, failureType: "SanctionsFailedTechnical"},
@@ -519,7 +516,7 @@ func TestOnboardingSanctionsOutcomesAndFailures(t *testing.T) {
 				env.SignalWorkflow(IdentitySubmitted, identityEvent(t, id))
 			}, 0)
 			env.RegisterDelayedCallback(func() {
-				if tc.failureType == "" && !tc.canceled {
+				if tc.failureType == "" && !tc.canceled && !tc.clear {
 					require.False(t, env.IsWorkflowCompleted(), "successful processing must wait durably")
 				}
 				env.CancelWorkflow()
@@ -536,11 +533,46 @@ func TestOnboardingSanctionsOutcomesAndFailures(t *testing.T) {
 				require.ErrorAs(t, env.GetWorkflowError(), &failure)
 				require.Equal(t, tc.failureType, failure.Type())
 				require.True(t, failure.NonRetryable())
+			} else if tc.clear {
+				require.NoError(t, env.GetWorkflowError())
 			} else {
 				require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
 			}
 		})
 	}
+}
+
+func TestOnboardingSanctionsClearanceCompletesAfterPersistence(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	id := uuid.NewString()
+	approvalPersisted := false
+	env.RegisterActivityWithOptions(func(context.Context, string) (bool, error) {
+		return true, nil
+	}, activity.RegisterOptions{Name: "VerifyIdentityActivity"})
+	env.RegisterActivityWithOptions(func(context.Context, string) (bool, error) {
+		return true, nil
+	}, activity.RegisterOptions{Name: "ScreenSanctionsActivity"})
+	env.RegisterActivityWithOptions(func(_ context.Context, command *onboardingv1.UpdateApplicationStatusRequest) error {
+		assert.Equal(t, id, command.ApplicationId)
+		if command.ExpectedStatus == onboardingv1.ApplicationStatus_APPLICATION_STATUS_PENDING_SANCTIONS_SCREENING {
+			assert.Equal(t, onboardingv1.ApplicationStatus_APPLICATION_STATUS_APPROVED, command.NewStatus)
+			approvalPersisted = true
+		}
+		return nil
+	}, activity.RegisterOptions{Name: "UpdateApplicationStatusActivity"})
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(TermsAccepted, termsEvent(t, id, "v1"))
+		env.SignalWorkflow(IdentitySubmitted, identityEvent(t, id))
+	}, 0)
+	// Bound PR 16's indefinite wait so Red reports a behavior failure.
+	env.RegisterDelayedCallback(func() { env.CancelWorkflow() }, time.Minute)
+
+	env.ExecuteWorkflow(OnboardingWorkflow, id)
+
+	require.True(t, approvalPersisted)
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError(), "confirmed sanctions approval must close successfully")
 }
 
 func TestOnboardingCancellationDuringScreeningDoesNotPersistOutcome(t *testing.T) {

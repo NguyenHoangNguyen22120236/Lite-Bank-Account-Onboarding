@@ -43,20 +43,17 @@ Do not log request bodies, identity fields, credentials, DSNs, SQL parameters, o
 raw database errors. Operational logs are not durable business audit records and
 do not close the gap between a database commit and Temporal delivery.
 
-## Terminal and review milestones (PR 17 target)
+## Terminal and review milestones (PR 17)
 
-Current PR 16 logs a durable wait after sanctions outcome persistence; it does not
-complete approved applications. PR 17 must distinguish confirmed terminal
-APPROVED/REJECTED persistence and completed_at from Workflow closure. Preserve
-FAILED_TECHNICAL classifications and sanitized Workflow failures. An unresolved
-write must be logged as unresolved, never as a confirmed outcome. Use replay-aware
-Workflow logging and safe application/status identifiers.
+The Workflow logs confirmed automated approval or human review persistence with
+safe application/status identifiers through its replay-aware logger. Confirmation
+follows Main BE's atomic audit/request/result and terminal transaction. Review
+Update acceptance is not durable confirmation. An unresolved write produces only a
+sanitized reconciliation error, never a claimed business outcome.
 
-Review Update acceptance is distinct from durable decision confirmation. Log
-confirmation only after Main BE atomically commits audit, request result, and
-terminal lifecycle fields. Exact replay, conflicting decisions, and all accepted
-handlers finishing before closure should be distinguishable without logging request
-bodies, optional review reason, identity, or raw dependency errors. PR 17 must keep
-audit/request results in durable storage; logs cannot implement review_request_id
-idempotency or replay after closure. Authentication and authorization remain outside
-scope. No account creation or notification delivery milestone is required.
+Both review RPCs reuse ErrorInterceptor and LoggingInterceptor. Invalid input,
+conflicts and cancellation are classified without request bodies, reasons, identity
+or raw infrastructure errors. Logs do not implement durable audit or idempotency.
+Normal closure follows required persistence and accepted-handler completion;
+external cancellation may interrupt handlers. Authentication, banker management,
+account creation and notification milestones remain outside scope.

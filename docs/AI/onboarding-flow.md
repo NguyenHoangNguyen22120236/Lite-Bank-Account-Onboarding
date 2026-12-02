@@ -4,17 +4,15 @@ This is the approved PR 17 core target. PR 16.1 changes documentation only.
 Status labels omit APPLICATION_STATUS_. PR 17 remains the final core business
 implementation PR. Authentication and authorization remain outside scope.
 
-## Current PR 16 boundary
+## Current PR 17 boundary
 
-Startup and post-commit terms/identity Signals are implemented. The worker consumes
-terms then identity, verifies persisted identity, and separately persists pending
-sanctions or identity rejection. It screens sanctions only after pending-sanctions
-persistence is confirmed. A separate status Activity persists APPROVED for clear=true
-or PENDING_HUMAN_REVIEW for clear=false. Both sanctions outcomes currently wait
-durably; identity rejection completes after persistence. APPROVED is currently
-nonterminal with NULL completed_at. Human review and expiration are unimplemented.
-The generic status API still allows APPROVED to PENDING_ACCOUNT_CREATION; PR 17
-must block this obsolete edge and implement terminal approval and review outcomes.
+Startup and post-commit customer Signals lead to identity verification and sanctions
+screening. Confirmed clearance ends at terminal APPROVED with completed_at. Matches
+persist PENDING_HUMAN_REVIEW and wait for a review Update. Human approval/rejection
+atomically persists audit, request/result and terminal fields through Main BE.
+Generic status updates cannot bypass review recording and APPROVED has no outgoing
+transition. Identity rejection and technical-failure classification remain unchanged.
+There are no account-creation or notification steps.
 
 ## Target flow
 
@@ -82,8 +80,8 @@ Account Service, account creation/number generation, customer/user/account
 management, notifications, and SendGrid are outside scope. Retain all protobuf
 numbers and database enum values: COMPLETED (8), PENDING_WORKFLOW_START (9), and
 PENDING_ACCOUNT_CREATION (10) are legacy statuses, never new transition targets.
-Existing rows/histories are not migrated here. PR 17 must define compatibility and
-reconciliation for current APPROVED rows and running PR 16 Workflows before rollout.
+Existing rows/histories are not migrated. Fresh-execution rollout is blocked until
+PR 16 runs and legacy APPROVED rows have an explicitly approved disposition.
 
 ## Delivery and recovery
 
@@ -91,8 +89,8 @@ StartApplication persists pending terms before Temporal startup and never advanc
 business status. Retry failed/uncertain startup with the same request_id. A crash
 in the commit-to-start gap has no autonomous recovery. AcceptTerms and SubmitIdentity
 commit their data/status before direct Signals. Exact nonterminal replay redelivers
-without business writes; terminal replay skips Temporal. PR 17 must extend terminal
-suppression to APPROVED. Retry the exact action after resolving startup and missing
+without business writes; terminal replay skips Temporal, including APPROVED.
+Retry the exact action after resolving startup and missing
 terms delivery if needed. No outbox, dispatcher, or automatic restart is introduced.
 
 Normal closure follows terminal persistence. Abnormal closure requires operational

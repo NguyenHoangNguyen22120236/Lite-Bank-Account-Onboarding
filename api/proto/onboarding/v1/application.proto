@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package onboarding.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/NguyenHoangNguyen22120236/Lite-Bank-Account-Onboarding/gen/onboarding/v1;onboardingv1";
 
 enum ApplicationStatus {
@@ -135,6 +137,20 @@ message GetApplicationIdentityResponse {
   IdentityInfo identity = 1;
 }
 
+// Internal persistence command. Preserves the public review payload exactly.
+message RecordApplicationReviewRequest {
+  string application_id = 1;
+  string review_request_id = 2;
+  HumanReviewDecision decision = 3;
+  optional string reason = 4;
+}
+
+message RecordApplicationReviewResponse {
+  ReviewApplicationRequest original_request = 1;
+  ReviewApplicationResponse original_result = 2;
+  google.protobuf.Timestamp reviewed_at = 3;
+}
+
 service ApplicationService {
   rpc StartApplication(StartApplicationRequest) returns (StartApplicationResponse);
 
@@ -150,4 +166,7 @@ service ApplicationService {
 
   // Internal owned-data read for future Activities. Does not advance application state.
   rpc GetApplicationIdentity(GetApplicationIdentityRequest) returns (GetApplicationIdentityResponse);
+
+  // Internal atomic review audit, request/result, and terminal persistence.
+  rpc RecordApplicationReview(RecordApplicationReviewRequest) returns (RecordApplicationReviewResponse);
 }
