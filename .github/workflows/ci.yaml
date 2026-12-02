@@ -113,9 +113,9 @@ jobs:
                   failed = 1
                   continue
                 }
-                printf "%s: %.4f%% (%d/%d statementsce" && covered[layer] * 100 <= total[layer] * 90) ||
-                    (layer == "domai)\n", layer, 100 * covered[layer] / total[layer], covered[layer], total[layer]
-                if ((layer == "servin" && covered[layer] != total[layer]) ||
+                printf "%s: %.4f%% (%d/%d statements)\n", layer, 100 * covered[layer] / total[layer], covered[layer], total[layer]
+                if ((layer == "service" && covered[layer] * 100 <= total[layer] * 90) ||
+                    (layer == "domain" && covered[layer] != total[layer]) ||
                     (layer == "repository" && covered[layer] * 100 <= total[layer] * 80)) {
                   printf "::error::%s coverage must satisfy service >90%%, domain 100%%, repository >80%%\n", layer
                   failed = 1
