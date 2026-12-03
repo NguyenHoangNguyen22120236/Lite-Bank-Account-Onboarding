@@ -1,0 +1,33 @@
+# Git and CI
+.git
+.github/
+.gitignore
+
+# IDE
+.vscode/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Documentation
+docs/
+README.md
+CHANGELOG
+AGENTS.md
+
+# Test reports
+coverage
+coverage.out
+coverage.html
+
+# Development tools and configuration
+.mockery.yml
+buf.yaml
+buf.gen.yaml
+Makefile
+compose.yaml
+
+# Docker configuration
+Dockerfile
+.dockerignore

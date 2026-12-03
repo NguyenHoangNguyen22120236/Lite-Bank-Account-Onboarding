@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.19.0** — Human Review and Terminal Onboarding (PR 17). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.20.0** — Local service containerization. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -181,7 +181,7 @@ communication, manual startup/Signal retries, and bounded Activity retries remai
 - Available local ports `5432`, `7233`, `8233`, `8080`, and `8081`.
 - Network access to download container images and Go dependencies on the first run.
 
-Run all commands from the repository root. Only PostgreSQL and Temporal run in Docker. Application, Third-party, and Temporal Worker run on the host; Worker polls Temporal. The retained Account command is an unused placeholder outside scope.
+Run all commands from the repository root. PostgreSQL and Temporal run through Docker Compose. Application, Third-party, and Temporal Worker can run on the host or in separate containers using the Make targets below; Worker polls Temporal. The retained Account command is an unused placeholder outside scope.
 
 ### Logging
 
@@ -324,6 +324,36 @@ make logs
 ```
 
 Press `Ctrl+C` to stop following logs. If startup fails, check Docker is running, the published ports are available, and the logs show no initialization errors. A local PostgreSQL installation may already occupy port `5432`; stop it before starting this Compose stack. Running `make up` again reuses existing volumes.
+
+### Run services in Docker
+
+Start the infrastructure and apply the existing migrations using the instructions above before starting the service containers. Stop any host-run services using ports 8080 and 8081.
+
+Create a local `.env.docker` file (ignored by Git and excluded from Docker builds). For Docker Desktop with the example local database settings:
+
+```dotenv
+DATABASE_URL=postgres://onboarding:onboarding_local@host.docker.internal:5432/onboarding?sslmode=disable
+TEMPORAL_ADDRESS=host.docker.internal:7233
+TEMPORAL_NAMESPACE=default
+TEMPORAL_TASK_QUEUE=bank-onboarding
+APPLICATION_SERVICE_URL=http://application:8080
+THIRD_PARTY_SERVICE_URL=http://thirdparty:8081
+LOG_LEVEL=debug
+LOG_FORMAT=json
+```
+
+Match the database credentials to your local infrastructure. `host.docker.internal` reaches the published infrastructure ports on Docker Desktop; other Docker Engine environments require a reachable host address or host-gateway configuration, which these Make targets do not add. The service URLs use container names on the shared `onboarding-network` for direct worker-to-service communication.
+
+```sh
+make docker-build
+make docker-run
+```
+
+The multi-stage Dockerfile builds each selected command with Go 1.26.3 and CGO disabled, then copies the binary into a non-root Distroless runtime image. Environment files are supplied at runtime with `--env-file`; they are not included in the images.
+
+`make docker-run` creates `onboarding-network` if needed and starts `application`, `thirdparty`, and `worker`. It publishes ports 8080 and 8081 but does not wait for service readiness. Inspect logs with `docker logs application`, `docker logs thirdparty`, and `docker logs worker` before submitting requests.
+
+Use `make docker-stop` to forcibly remove the three service containers before recreating them after code or environment changes. Rebuild images after code changes. This target leaves the shared network and Compose infrastructure in place; `.env.docker` changes take effect when containers are recreated.
 
 ### Run the local Go services
 

@@ -1,7 +1,8 @@
 
 .PHONY: proto lint fmt vet workflowcheck test test-race test-coverage coverage-html build \
         ci up down logs run-app run-account mocks \
-        run-thirdparty run-worker migrate-up migrate-status migrate-down
+        run-thirdparty run-worker migrate-up migrate-status migrate-down \
+		docker-build docker-run docker-stop docker-network
 
 proto:
 	buf lint
@@ -81,3 +82,23 @@ run-worker:
 # Run all services concurrently
 run:
 	$(MAKE) -j4 run-app run-account run-thirdparty run-worker
+
+
+
+
+# For Docker
+docker-network:
+	docker network inspect onboarding-network > /dev/null 2>&1 || docker network create onboarding-network
+
+docker-build:
+	docker build --build-arg APP=application -t onboarding-application .
+	docker build --build-arg APP=thirdparty -t onboarding-thirdparty .
+	docker build --build-arg APP=worker -t onboarding-worker .
+
+docker-run: docker-network
+	docker run -d --name application --network onboarding-network --env-file .env.docker -p 8080:8080 onboarding-application
+	docker run -d --name thirdparty --network onboarding-network --env-file .env.docker -p 8081:8081 onboarding-thirdparty
+	docker run -d --name worker --network onboarding-network --env-file .env.docker onboarding-worker
+
+docker-stop:
+	docker rm -f worker thirdparty application
