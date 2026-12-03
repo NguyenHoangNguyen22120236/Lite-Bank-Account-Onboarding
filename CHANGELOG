@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.20.0] - 2026-12-03
+
+Local service containerization.
+
+### Added
+
+- Add a multi-stage Dockerfile with an APP build argument for application, thirdparty, and worker binaries. Build with CGO disabled and run in a non-root Distroless image.
+- Add make docker-build, docker-network, docker-run, and docker-stop targets. Run the three service containers on onboarding-network, publishing application port 8080 and third-party port 8081.
+- Add .dockerignore to exclude local environment files, Git metadata, documentation, and development configuration from the build context. Ignore .env.docker in Git.
+
+### Changed
+
+- Document container service discovery and the separate local .env.docker configuration alongside the existing host-run workflow.
+
+### Verification
+
+- Documentation checked against the current Dockerfile, Makefile, and ignore rules. Docker builds, container connectivity, and end-to-end onboarding have not been verified as part of this update.
+
 ## [0.19.0] - 2026-12-02
 
 Human Review and Terminal Onboarding (PR 17).
