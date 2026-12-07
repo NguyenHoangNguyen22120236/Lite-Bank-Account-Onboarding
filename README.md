@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.20.0** — Local service containerization. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.21.0** — GCP infrastructure foundation with Terraform. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -45,6 +45,7 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |-- go.mod
 |-- go.sum
 |-- migrations/                    # Goose SQL migrations for application-owned tables
+|-- terraform/                     # GCP project APIs, VPC/subnet, and Docker Artifact Registry
 |-- compose.yaml                    # Local PostgreSQL and Temporal Dev Server
 |-- .env.example                    # Development database and Temporal settings
 |-- .github/workflows/ci.yaml       # Protobuf and Go verification pipeline
@@ -171,6 +172,31 @@ Expiration, including previously proposed seven-day deadlines and additive EXPIR
 is optional later work outside core PR 17 and requires separate approval. Cloud
 deployment remains a later phase. Engineering/testing standards, direct Temporal
 communication, manual startup/Signal retries, and bounded Activity retries remain.
+## GCP Infrastructure Foundation
+
+The `terraform/` configuration adds an initial cloud infrastructure foundation;
+application deployment remains a later phase. It enables the Compute Engine,
+Artifact Registry, Cloud Run, Cloud SQL Admin, Service Networking, Secret Manager,
+IAM, Logging, and Monitoring APIs in an existing Google Cloud project. Enabling
+these APIs does not create application services, databases, or secrets.
+
+Resources include a custom-mode VPC with regional routing, a regional subnet with
+Private Google Access, and a Docker Artifact Registry repository. Defaults are
+`asia-southeast1`, `onboarding-vpc`, `onboarding-subnet`, `10.10.1.0/24`, and
+repository `onboarding`. Outputs expose the project ID, VPC/subnet IDs, subnet CIDR,
+and repository URL.
+
+Terraform requires `>= 1.10.0, < 2.0.0` and the Google provider `~> 7.0`;
+the committed dependency lock file selects provider `7.46.2`. Use
+`terraform/terraform.tfvars.example` as the configuration reference and supply
+your existing project ID in a local `terraform.tfvars`. Terraform uses the default
+local state backend; no remote state backend is configured. Git ignores local
+state, variable files, plans, crash logs, and `.terraform/`, while retaining the
+example and provider lock file. Enabled project APIs are retained on destroy.
+
+Terraform validation, planning, and cloud provisioning were not run as part of
+this documentation update. The local development workflow below remains available.
+
 ## How to Run Locally
 
 ### Prerequisites
