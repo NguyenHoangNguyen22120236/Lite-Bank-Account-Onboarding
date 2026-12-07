@@ -1,0 +1,8 @@
+project_id = "your-gcp-project-id"
+region     = "asia-southeast1"
+
+network_name = "onboarding-vpc"
+subnet_name  = "onboarding-subnet"
+subnet_cidr  = "10.10.1.0/24"
+
+artifact_registry_name = "onboarding"
