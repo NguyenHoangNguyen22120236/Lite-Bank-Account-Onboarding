@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.21.0] - 2026-12-07
+
+GCP infrastructure foundation with Terraform.
+
+### Added
+
+- Add Terraform configuration for an existing Google Cloud project, requiring Terraform >= 1.10.0 and < 2.0.0 with the Google provider ~> 7.0; commit the provider lock file selecting 7.46.2.
+- Enable Compute Engine, Artifact Registry, Cloud Run, Cloud SQL Admin, Service Networking, Secret Manager, IAM, Logging, and Monitoring APIs. Retain enabled APIs on destroy.
+- Define a custom-mode VPC with regional routing, a regional subnet with Private Google Access, and a Docker Artifact Registry repository. Default to asia-southeast1 and subnet CIDR 10.10.1.0/24.
+- Add configurable project, region, network, subnet, CIDR, and repository inputs with an example variable file. Output project ID, VPC/subnet IDs, subnet CIDR, and repository URL.
+
+### Changed
+
+- Ignore local Terraform state, variable files, plans, crash logs, and provider working directories in Git.
+- Document the infrastructure foundation and local state backend. Application deployment remains a later phase; no Cloud Run service, Cloud SQL instance, or secret is defined.
+
+### Verification
+
+- Release documentation checked against the current Terraform configuration and Git ignore rules. Terraform validation, planning, and cloud provisioning were not run as part of this documentation update; application tests were not rerun.
+
 ## [0.20.0] - 2026-12-03
 
 Local service containerization.
