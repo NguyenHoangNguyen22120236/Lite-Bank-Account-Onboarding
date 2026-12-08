@@ -6,3 +6,5 @@ subnet_name  = "onboarding-subnet"
 subnet_cidr  = "10.10.1.0/24"
 
 artifact_registry_name = "onboarding"
+
+db_instance_name = "onboarding-postgres"

@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.21.0** — GCP infrastructure foundation with Terraform. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.22.0** — Private Cloud SQL and Secret Manager infrastructure with Terraform. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -45,7 +45,7 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |-- go.mod
 |-- go.sum
 |-- migrations/                    # Goose SQL migrations for application-owned tables
-|-- terraform/                     # GCP project APIs, VPC/subnet, and Docker Artifact Registry
+|-- terraform/                     # GCP APIs, VPC, Artifact Registry, private Cloud SQL, secret containers
 |-- compose.yaml                    # Local PostgreSQL and Temporal Dev Server
 |-- .env.example                    # Development database and Temporal settings
 |-- .github/workflows/ci.yaml       # Protobuf and Go verification pipeline
@@ -178,13 +178,41 @@ The `terraform/` configuration adds an initial cloud infrastructure foundation;
 application deployment remains a later phase. It enables the Compute Engine,
 Artifact Registry, Cloud Run, Cloud SQL Admin, Service Networking, Secret Manager,
 IAM, Logging, and Monitoring APIs in an existing Google Cloud project. Enabling
-these APIs does not create application services, databases, or secrets.
+these APIs alone does not create application services.
 
 Resources include a custom-mode VPC with regional routing, a regional subnet with
 Private Google Access, and a Docker Artifact Registry repository. Defaults are
 `asia-southeast1`, `onboarding-vpc`, `onboarding-subnet`, `10.10.1.0/24`, and
 repository `onboarding`. Outputs expose the project ID, VPC/subnet IDs, subnet CIDR,
 and repository URL.
+
+PR 19 extends this root module with Private Services Access: a reserved
+`10.20.0.0/16` range on the existing VPC and a Service Networking connection.
+Keep this range disjoint from subnets, peered networks and connected on-premises
+networks; review any custom `subnet_cidr` before provisioning. The Cloud SQL
+instance explicitly depends on this connection and the SQL Admin API.
+
+Cloud SQL uses PostgreSQL 17, Enterprise edition, `db-f1-micro`, zonal availability,
+10 GB SSD initially, automatic disk growth and automated backups. This small zonal
+training instance is not highly available. Public IPv4 is disabled; connections
+use private IP and `ENCRYPTED_ONLY`. Clients must use TLS; this setting requires
+encryption but does not require client certificates. For direct connections,
+configure trusted server certificates and hostname verification (`verify-full`)
+or use a supported Cloud SQL connector/proxy with private IP and VPC reachability.
+The instance has both Terraform deletion protection and GCP API deletion
+protection enabled. Decommissioning requires a separately reviewed change to
+disable both protections before deletion.
+
+Terraform creates the empty `onboarding` database and automatically replicated
+Secret Manager containers `onboarding-database-url` and
+`onboarding-temporal-api-key`. It does not create users, passwords or secret
+versions. `db_instance_name` defaults to `onboarding-postgres`; outputs include
+the instance name, connection name, private IP, database name, PSA CIDR and secret
+resource IDs. No credential-bearing connection URL is output.
+
+Cloud SQL cannot shrink disks. After automatic growth, review the refreshed plan
+and reconcile the configured `disk_size` with the current size if necessary;
+never reduce the current size or replace the instance merely to reconcile disk growth.
 
 Terraform requires `>= 1.10.0, < 2.0.0` and the Google provider `~> 7.0`;
 the committed dependency lock file selects provider `7.46.2`. Use
@@ -194,8 +222,49 @@ local state backend; no remote state backend is configured. Git ignores local
 state, variable files, plans, crash logs, and `.terraform/`, while retaining the
 example and provider lock file. Enabled project APIs are retained on destroy.
 
-Terraform validation, planning, and cloud provisioning were not run as part of
-this documentation update. The local development workflow below remains available.
+For local checks, run `terraform -chdir=terraform fmt -check` and
+`terraform -chdir=terraform validate` after provider initialization. On a fresh
+checkout, `terraform -chdir=terraform init -backend=false` downloads providers and
+requires network approval. Validation checks configuration/provider compatibility;
+it does not verify project permissions, quotas, address conflicts or provisioning.
+Review a separately authorized plan before any deployment. PR 19 does not deploy
+Cloud Run services, migration jobs, Worker Pools, load balancers or Temporal Cloud
+integration. The local development workflow below remains available.
+
+### Secure bootstrap after an approved infrastructure deployment
+
+1. Use a trusted administrator session with Cloud SQL user administration rights
+   and private connectivity to the VPC. An ordinary laptop cannot reach the private
+   IP without a VPN, tunnel or another approved VPC access path. Establish an
+   encrypted administrator connection using a supported private-IP Cloud SQL
+   connector/proxy or verified TLS.
+2. Create a dedicated PostgreSQL login outside Terraform using the Cloud SQL
+   console's user-management interface. Generate and retain its password in an
+   approved password manager, never in Terraform variables, resources, data
+   sources, outputs, plans or state. Grant only required `onboarding` database and
+   application-schema privileges over the secure SQL session; keep runtime and
+   migration credentials separate. Do not use the administrator login at runtime.
+   No application migrations are executed by this PR.
+3. Construct the database URL in a trusted secret-handling tool using that login,
+   the private endpoint, database `onboarding` and the chosen verified TLS setup.
+   Percent-encode URL credentials. Add a version to `onboarding-database-url`
+   through Secret Manager's console or a secure tool that streams the value via
+   standard input. Do not put payloads in command arguments, shell history,
+   repository files, terminal output or CI logs. Do not read secret versions back
+   through Terraform data sources; `sensitive` alone does not keep data out of state.
+4. Leave `onboarding-temporal-api-key` empty until Temporal Cloud setup is separately
+   authorized. Its eventual key must be added directly to Secret Manager through
+   the same secure process, outside Terraform. Creating the container does not
+   configure Temporal Cloud integration.
+5. Restrict bootstrap version-writing permissions to operators; grant future
+   runtime identities secret access only on their required secrets in a later
+   deployment change. Verify connectivity and secret availability without logging
+   values. Rotate database passwords and corresponding secret versions together,
+   verify consumers before disabling old versions, and retain a rollback path.
+
+Treat local Terraform state and backups as restricted infrastructure metadata even
+though this module manages no passwords or secret payloads. Never import password
+or secret-version resources into this module.
 
 ## How to Run Locally
 

@@ -3,6 +3,17 @@ variable "project_id" {
   type        = string
 }
 
+variable "db_instance_name" {
+  description = "Cloud SQL PostgreSQL instance name"
+  type        = string
+  default     = "onboarding-postgres"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,96}[a-z0-9]$", var.db_instance_name))
+    error_message = "Use 2-98 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit."
+  }
+}
+
 variable "region" {
   description = "Google Cloud deployment region"
   type        = string
