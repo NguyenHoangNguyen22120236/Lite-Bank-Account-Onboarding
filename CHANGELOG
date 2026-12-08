@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.23.0] - 2026-12-08
+
+Temporal Cloud client configuration and Cloud SQL disk growth handling.
+
+### Added
+
+- Read TEMPORAL_API_KEY in the shared Main BE and Worker client configuration. A nonempty key enables static API-key credentials and TLS with a minimum of TLS 1.2, system trust roots, and server certificate verification.
+- Add unit tests for environment defaults and overrides, local and authenticated client options, endpoint validation, required Cloud credentials, and rejection before dialing without exposing the API key.
+- Add local and Temporal Cloud configuration examples and secure API-key bootstrap and rotation guidance. Runtime secret bindings and IAM grants remain a separate deployment change.
+
+### Changed
+
+- Validate host:port endpoints, namespace, and task queue before dialing. Require a nonblank API key for recognized Temporal Cloud endpoints and reject whitespace-only keys. Local Temporal retains unauthenticated, unencrypted connections when the key is empty.
+- Ignore subsequent Cloud SQL disk-size changes in Terraform so automatic disk growth does not cause reconciliation to the initial 10 GB setting. Document that configured disk-size edits are also ignored for existing instances.
+
+### Verification
+
+- Shared Temporal client unit tests passed with `go test ./internal/platform/temporal` (cached). Release documentation checked against the current client implementation, unit tests, environment example, and Terraform configuration. Live Temporal Cloud connectivity, Terraform validation/planning, and cloud provisioning were not run as part of this documentation update.
+
 ## [0.22.0] - 2026-12-08
 
 Private Cloud SQL and Secret Manager infrastructure with Terraform.
