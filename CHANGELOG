@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.22.0] - 2026-12-08
+
+Private Cloud SQL and Secret Manager infrastructure with Terraform.
+
+### Added
+
+- Reserve 10.20.0.0/16 for Private Services Access on the existing VPC and create the Service Networking connection.
+- Define a private-IP-only Cloud SQL PostgreSQL 17 Enterprise instance with db-f1-micro, zonal availability, 10 GB SSD storage, automatic disk growth, automated backups, and encrypted connections. Enable both Terraform and GCP API deletion protection.
+- Define the empty onboarding database and automatically replicated onboarding-database-url and onboarding-temporal-api-key Secret Manager containers. No database users, passwords, or secret versions are managed.
+- Add a validated db_instance_name input and example configuration. Output the PSA CIDR, instance name, connection name, private IP, database name, and secret resource IDs without credentials.
+
+### Changed
+
+- Document private connectivity, TLS verification, address-range planning, disk growth, deletion protection, and secure manual credential bootstrap outside Terraform.
+- Document local Terraform checks and deployment boundaries. Cloud Run services, migration jobs, Worker Pools, and Temporal Cloud integration remain outside this change.
+
+### Verification
+
+- Release documentation checked against the current Terraform files. Terraform formatting, validation, planning, and cloud provisioning were not run as part of this update; application tests were not rerun.
+
 ## [0.21.0] - 2026-12-07
 
 GCP infrastructure foundation with Terraform.

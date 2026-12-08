@@ -2,6 +2,33 @@ output "project_id" {
   value = var.project_id
 }
 
+output "private_services_cidr" {
+  description = "Reserved Private Services Access range"
+  value       = "${google_compute_global_address.private_services.address}/${google_compute_global_address.private_services.prefix_length}"
+}
+
+output "database_instance_name" {
+  value = google_sql_database_instance.onboarding.name
+}
+
+output "database_connection_name" {
+  description = "Cloud SQL connection name; contains no credentials"
+  value       = google_sql_database_instance.onboarding.connection_name
+}
+
+output "database_private_ip" {
+  value = google_sql_database_instance.onboarding.private_ip_address
+}
+
+output "database_name" {
+  value = google_sql_database.onboarding.name
+}
+
+output "secret_ids" {
+  description = "Secret container resource IDs; no secret versions are managed"
+  value       = { for name, secret in google_secret_manager_secret.onboarding : name => secret.id }
+}
+
 output "vpc_id" {
   value = google_compute_network.onboarding.id
 }
