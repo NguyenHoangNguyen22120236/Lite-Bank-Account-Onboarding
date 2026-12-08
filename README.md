@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.22.0** — Private Cloud SQL and Secret Manager infrastructure with Terraform. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.23.0** — Temporal Cloud API key authentication and TLS configuration, plus Cloud SQL disk growth handling. See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -210,9 +210,12 @@ versions. `db_instance_name` defaults to `onboarding-postgres`; outputs include
 the instance name, connection name, private IP, database name, PSA CIDR and secret
 resource IDs. No credential-bearing connection URL is output.
 
-Cloud SQL cannot shrink disks. After automatic growth, review the refreshed plan
-and reconcile the configured `disk_size` with the current size if necessary;
-never reduce the current size or replace the instance merely to reconcile disk growth.
+Cloud SQL cannot shrink disks. Terraform uses `disk_size = 10` at creation and
+ignores subsequent changes to `settings[0].disk_size`, allowing automatic growth
+without attempting to restore the initial size. This also means later edits to
+the configured disk size are ignored for an existing instance. Review capacity
+and the refreshed plan; never reduce the current size or replace the instance
+merely to reconcile disk growth.
 
 Terraform requires `>= 1.10.0, < 2.0.0` and the Google provider `~> 7.0`;
 the committed dependency lock file selects provider `7.46.2`. Use
@@ -252,10 +255,15 @@ integration. The local development workflow below remains available.
    standard input. Do not put payloads in command arguments, shell history,
    repository files, terminal output or CI logs. Do not read secret versions back
    through Terraform data sources; `sensitive` alone does not keep data out of state.
-4. Leave `onboarding-temporal-api-key` empty until Temporal Cloud setup is separately
-   authorized. Its eventual key must be added directly to Secret Manager through
-   the same secure process, outside Terraform. Creating the container does not
-   configure Temporal Cloud integration.
+4. For Temporal Cloud, create an API key with access to the intended namespace
+   through the Temporal Cloud console. Add its value as a version of the existing
+   `onboarding-temporal-api-key` secret through Secret Manager's console or a
+   trusted tool streaming the value through standard input, outside Terraform.
+   Never put the key in command arguments, shell history, repository files, logs,
+   Terraform variables, resources, data sources, outputs, plans or state. Configure
+   each deployed Main BE and Worker to receive that secret as `TEMPORAL_API_KEY`.
+   Runtime secret bindings and IAM grants require a separate deployment change;
+   this PR does not create them. Local Temporal requires no secret version.
 5. Restrict bootstrap version-writing permissions to operators; grant future
    runtime identities secret access only on their required secrets in a later
    deployment change. Verify connectivity and secret availability without logging
@@ -457,6 +465,49 @@ Both read `TEMPORAL_ADDRESS` (default `localhost:7233`), `TEMPORAL_NAMESPACE`
 (`default`), and `TEMPORAL_TASK_QUEUE` (`bank-onboarding`) from the environment or
 root `.env`. Temporal SDK v1.51.0 and API v1.64.3 are pinned. Client connection
 setup has a ten-second deadline and fails process startup if unavailable.
+
+### Temporal Cloud configuration (PR 20)
+
+Main BE and Worker use the same shared client configuration code. For local
+Temporal, retain these values and leave the API key empty:
+
+```dotenv
+TEMPORAL_ADDRESS=localhost:7233
+TEMPORAL_NAMESPACE=default
+TEMPORAL_TASK_QUEUE=bank-onboarding
+TEMPORAL_API_KEY=
+```
+
+For Temporal Cloud, copy the exact endpoint and namespace from its console, for
+example:
+
+```dotenv
+TEMPORAL_ADDRESS=your-namespace.your-account.tmprl.cloud:7233
+TEMPORAL_NAMESPACE=your-namespace.your-account
+TEMPORAL_TASK_QUEUE=bank-onboarding
+# Inject TEMPORAL_API_KEY securely; no key value belongs in this example.
+```
+
+Use the same namespace and task queue in both processes. Regional endpoints such
+as `us-west-2.aws.api.temporal.io:7233` are also supported; use the endpoint shown
+for your namespace. A nonempty API key enables SDK static API-key credentials and
+TLS with a minimum of TLS 1.2, system trust roots and server certificate
+verification. No client certificate is required for this API-key configuration.
+Without a key, local connections retain their existing unencrypted behavior.
+Known Cloud endpoints ending in `.tmprl.cloud` or `.api.temporal.io` require a
+nonblank key before dialing; whitespace-only keys are rejected everywhere.
+Address must be `host:port`, not a URL; namespace and task queue must be nonblank.
+
+Populate `onboarding-temporal-api-key` outside Terraform as described in the secure
+bootstrap instructions above. The application reads the injected environment
+variable; it does not fetch Secret Manager values itself. Keep local secret values
+in an ignored environment file or a trusted secret-injection tool. Restart both
+processes after rotating a static key, verify connectivity, then revoke the old
+key and disable the old secret version. Connection setup retains its ten-second
+deadline, sanitized errors and existing shutdown behavior. This change does not
+deploy services or alter workflow histories or business processing.
+
+### Run Main BE and Worker
 
 The worker also reads `APPLICATION_SERVICE_URL` (default `http://localhost:8080`)
 and `THIRD_PARTY_SERVICE_URL` (default `http://localhost:8081`). It shares one HTTP

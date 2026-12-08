@@ -29,6 +29,13 @@ resource "google_sql_database_instance" "onboarding" {
     }
   }
 
+  # Ignore differences in disk size when planning updates.
+  lifecycle {
+    ignore_changes = [
+      settings[0].disk_size
+    ]
+  }
+
   depends_on = [
     google_service_networking_connection.private_services,
     google_project_service.required["sqladmin.googleapis.com"]
