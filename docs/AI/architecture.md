@@ -52,7 +52,11 @@ flowchart LR
 ```
 
 Development remains local-first with Compose PostgreSQL and Temporal Dev Server.
-Cloud deployment remains a later phase without a core completion requirement.
+Cloud deployment is separate from core completion. PR 21 adds opt-in Cloud Run
+Main BE and Third-party services and a manually executed migration Job; see
+[deployment stages](../cloud-run-deployment.md). Both services accept PORT and
+HTTP/1 health probes alongside gRPC/h2c. Main BE caps its pool at 7 connections;
+both services drain on SIGTERM. Runtime secret values remain outside Terraform.
 Account creation/number generation, customer/user/account management, notification
 delivery, and SendGrid are outside scope. Existing source/contracts remain retained
 compatibility artifacts. Internal APIs retain gRPC over HTTP/2 through ConnectRPC

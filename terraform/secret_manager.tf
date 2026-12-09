@@ -1,7 +1,8 @@
 locals {
   secret_names = toset([
     "onboarding-database-url",
-    "onboarding-temporal-api-key"
+    "onboarding-temporal-api-key",
+    "onboarding-migration-database-url"
   ])
 }
 

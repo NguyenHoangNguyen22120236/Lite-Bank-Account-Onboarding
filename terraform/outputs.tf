@@ -44,3 +44,17 @@ output "subnet_cidr" {
 output "artifact_registry_url" {
   value = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.onboarding.repository_id}"
 }
+
+output "service_urls" {
+  description = "Default HTTPS Cloud Run URLs for enabled services."
+  value       = { for name, service in google_cloud_run_v2_service.onboarding : name => service.uri }
+}
+
+output "migration_job_name" {
+  description = "Job to execute manually and await before enabling Main BE."
+  value       = one(google_cloud_run_v2_job.migration[*].name)
+}
+
+output "runtime_service_accounts" {
+  value = { for name, account in google_service_account.runtime : name => account.email }
+}

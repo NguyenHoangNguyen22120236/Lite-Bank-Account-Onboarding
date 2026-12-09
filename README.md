@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.23.0** — Temporal Cloud API key authentication and TLS configuration, plus Cloud SQL disk growth handling. See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.24.0** — Cloud Run Main BE and Third-party services, a dedicated database migration Job, and runtime secret bindings (PR 21). See [CHANGELOG](CHANGELOG) for release details.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -45,7 +45,9 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |-- go.mod
 |-- go.sum
 |-- migrations/                    # Goose SQL migrations for application-owned tables
-|-- terraform/                     # GCP APIs, VPC, Artifact Registry, private Cloud SQL, secret containers
+|-- terraform/                     # GCP foundation, Cloud Run services/Job, runtime IAM and secret references
+|-- Dockerfile                     # Existing application, thirdparty, and worker image build
+|-- Dockerfile.migration           # Non-root Goose image with SQL migrations
 |-- compose.yaml                    # Local PostgreSQL and Temporal Dev Server
 |-- .env.example                    # Development database and Temporal settings
 |-- .github/workflows/ci.yaml       # Protobuf and Go verification pipeline
@@ -170,12 +172,13 @@ APPROVED is terminal, startup reconciliation recognizes successful approval, and
 
 Expiration, including previously proposed seven-day deadlines and additive EXPIRED,
 is optional later work outside core PR 17 and requires separate approval. Cloud
-deployment remains a later phase. Engineering/testing standards, direct Temporal
+deployment is opt-in through the PR 21 stages below. Engineering/testing standards, direct Temporal
 communication, manual startup/Signal retries, and bounded Activity retries remain.
 ## GCP Infrastructure Foundation
 
-The `terraform/` configuration adds an initial cloud infrastructure foundation;
-application deployment remains a later phase. It enables the Compute Engine,
+The `terraform/` configuration includes a cloud infrastructure foundation and
+opt-in PR 21 services and migration Job (see the staged deployment below).
+It enables the Compute Engine,
 Artifact Registry, Cloud Run, Cloud SQL Admin, Service Networking, Secret Manager,
 IAM, Logging, and Monitoring APIs in an existing Google Cloud project. Enabling
 these APIs alone does not create application services.
@@ -205,7 +208,8 @@ disable both protections before deletion.
 
 Terraform creates the empty `onboarding` database and automatically replicated
 Secret Manager containers `onboarding-database-url` and
-`onboarding-temporal-api-key`. It does not create users, passwords or secret
+`onboarding-temporal-api-key`, plus `onboarding-migration-database-url` for the
+dedicated migration login. It does not create users, passwords or secret
 versions. `db_instance_name` defaults to `onboarding-postgres`; outputs include
 the instance name, connection name, private IP, database name, PSA CIDR and secret
 resource IDs. No credential-bearing connection URL is output.
@@ -230,11 +234,46 @@ For local checks, run `terraform -chdir=terraform fmt -check` and
 checkout, `terraform -chdir=terraform init -backend=false` downloads providers and
 requires network approval. Validation checks configuration/provider compatibility;
 it does not verify project permissions, quotas, address conflicts or provisioning.
-Review a separately authorized plan before any deployment. PR 19 does not deploy
-Cloud Run services, migration jobs, Worker Pools, load balancers or Temporal Cloud
-integration. The local development workflow below remains available.
+Review a separately authorized plan before any deployment. Services and the
+migration Job default to disabled; PR 21 adds explicit deployment stages below.
+Worker deployment remains separate. The local development workflow remains available.
+
+### Cloud Run services and migration Job (PR 21)
+
+Main BE and Third-party use `google_cloud_run_v2_service`, each with 1 vCPU,
+512 MiB, concurrency 20, HTTP/2 forwarding, HTTP/1 `/health` probes, and JSON
+logging. Main BE scales from zero to three instances; Third-party has minimum
+and maximum instance counts of one. Both use their default HTTPS Cloud Run URLs
+with public ingress and invocation IAM checks disabled, including Main BE's
+internal RPCs. Use synthetic training data; authentication is outside this release.
+
+Main BE and the migration Job use Direct VPC egress for private ranges to reach
+Cloud SQL. Public Temporal Cloud traffic uses the normal Cloud Run internet path.
+Dedicated runtime service accounts receive secret access on individual secrets:
+Main BE reads its database URL and Temporal API key, the Job reads its separate
+migration database URL, and Third-party receives no secret grants. Secret values
+and database users are managed outside Terraform; only secret names and selected
+version numbers are stored in configuration/state.
+
+`Dockerfile.migration` builds the existing Goose v3.24.3 dependency and packages
+SQL migrations in a non-root image. `make docker-build-migration` builds it without
+executing SQL. The Job has one task, parallelism one, zero automatic retries, and
+a 600-second timeout. Terraform creates the Job but never executes it.
+
+Deploy Third-party and the Job first, execute and confirm migration success, then
+set `enable_main_be=true` and review/apply the Main BE plan. That flag is a manual
+gate; Terraform dependencies do not verify migration execution. Keep migration and
+application database logins separate and grant Main BE only the required schema
+usage and application-table permissions. See the
+[deployment guide](docs/cloud-run-deployment.md) for versioned Artifact Registry
+build/push commands and rollout steps. No separate external load balancer, Cloud
+NAT, Worker Pool, or deployment automation is included.
 
 ### Secure bootstrap after an approved infrastructure deployment
+
+For PR 21 image builds, secret bindings, and the migration-before-Main-BE rollout,
+see [Cloud Run deployment](docs/cloud-run-deployment.md). All cloud commands there
+are operator-run and require separate deployment approval.
 
 1. Use a trusted administrator session with Cloud SQL user administration rights
    and private connectivity to the VPC. An ordinary laptop cannot reach the private
@@ -247,7 +286,8 @@ integration. The local development workflow below remains available.
    sources, outputs, plans or state. Grant only required `onboarding` database and
    application-schema privileges over the secure SQL session; keep runtime and
    migration credentials separate. Do not use the administrator login at runtime.
-   No application migrations are executed by this PR.
+   Provisioning the Job does not execute migrations; run it explicitly in the
+   approved deployment sequence before enabling Main BE.
 3. Construct the database URL in a trusted secret-handling tool using that login,
    the private endpoint, database `onboarding` and the chosen verified TLS setup.
    Percent-encode URL credentials. Add a version to `onboarding-database-url`
@@ -262,11 +302,15 @@ integration. The local development workflow below remains available.
    Never put the key in command arguments, shell history, repository files, logs,
    Terraform variables, resources, data sources, outputs, plans or state. Configure
    each deployed Main BE and Worker to receive that secret as `TEMPORAL_API_KEY`.
-   Runtime secret bindings and IAM grants require a separate deployment change;
-   this PR does not create them. Local Temporal requires no secret version.
-5. Restrict bootstrap version-writing permissions to operators; grant future
-   runtime identities secret access only on their required secrets in a later
-   deployment change. Verify connectivity and secret availability without logging
+   PR 21 provides Main BE's runtime binding and secret-level IAM grant.
+   Local Temporal requires no secret version.
+5. Populate `onboarding-migration-database-url` with a separate PostgreSQL login
+   permitted to own/apply the schema and maintain Goose's version table. Grant
+   the runtime login only the schema usage and DML privileges it requires after
+   migrations, including defaults for tables created by the migration owner.
+   PR 21 grants Main BE access only to its database URL and Temporal key, the
+   migration identity access only to its database URL, and Third-party no secrets.
+   Restrict version-writing permissions to operators. Verify connectivity and secret availability without logging
    values. Rotate database passwords and corresponding secret versions together,
    verify consumers before disabling old versions, and retain a rollback path.
 
@@ -370,7 +414,7 @@ With GNU Make, `make migrate-status` and `make migrate-up` map `DATABASE_URL` to
 
 For disposable development/test data only, `make migrate-down` (or `go tool goose -env none -dir migrations down` with the environment above) rolls back the last migration. **Down rolls back the latest migration; rolling back 00002 deletes application_reviews and its data.** Do not use it to roll back valuable data.
 
-`internal/platform/postgres.Open(ctx, dsn)` returns a pool only after a successful ping, uses pgxpool defaults, and closes the pool on initialization failure. Errors omit driver details that may expose credentials; context cancellation/deadline errors remain detectable with `errors.Is`. The application server opens this pool using `DATABASE_URL` with a 10-second startup timeout, wires the repository, service, and ConnectRPC handler, and closes the pool after HTTP shutdown. Interrupt/SIGTERM allows up to 10 seconds for graceful shutdown before connections are closed. Startup does not retry connections or run migrations.
+`internal/platform/postgres.Open(ctx, dsn)` returns a pool only after a successful ping, caps maximum connections at 7 (including DSN overrides), and closes the pool on initialization failure. DSN-configured MinConns and MinIdleConns are clamped to that cap; otherwise pgxpool defaults remain. The cap does not pre-open seven connections. Errors omit driver details that may expose credentials; context cancellation/deadline errors remain detectable with `errors.Is`. The application server opens this pool using `DATABASE_URL` with a 10-second startup timeout, wires the repository, service, and ConnectRPC handler, and closes the pool after HTTP shutdown. Both HTTP services handle interrupt/SIGTERM with an 8-second drain budget, leaving room within Cloud Run's termination window. Startup does not retry connections or run migrations. Both services listen on `PORT` when set, retaining local defaults 8080/8081, and serve HTTP/1 health probes alongside gRPC/h2c.
 
 ### Application repository tests
 

@@ -8,3 +8,18 @@ subnet_cidr  = "10.10.1.0/24"
 artifact_registry_name = "onboarding"
 
 db_instance_name = "onboarding-postgres"
+
+enable_migration_job = false
+enable_thirdparty    = false
+enable_main_be       = false
+
+application_image = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/application:pr21-v1"
+thirdparty_image  = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/thirdparty:pr21-v1"
+migration_image   = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/migration:pr21-v1"
+
+database_secret_version           = "1"
+migration_database_secret_version = "1"
+temporal_api_key_secret_version   = "1"
+temporal_address                  = "your-endpoint:7233"
+temporal_namespace                = "your-namespace.account"
+temporal_task_queue               = "bank-onboarding"
