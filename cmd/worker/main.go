@@ -64,7 +64,15 @@ func run() error {
 		return err
 	}
 	defer c.Close()
-	w := worker.New(c, cfg.TaskQueue, worker.Options{WorkerStopTimeout: 10 * time.Second})
+	w := worker.New(
+		c,
+		cfg.TaskQueue,
+		worker.Options{
+			MaxConcurrentActivityExecutionSize:     30,
+			MaxConcurrentWorkflowTaskExecutionSize: 20,
+			WorkerStopTimeout:                      8 * time.Second,
+		},
+	)
 	w.RegisterWorkflowWithOptions(workflow.OnboardingWorkflow, temporalworkflow.RegisterOptions{Name: workflow.Name})
 	w.RegisterActivityWithOptions(activityHandlers.VerifyIdentityActivity, activity.RegisterOptions{Name: activities.VerifyIdentityName})
 	w.RegisterActivityWithOptions(activityHandlers.ScreenSanctionsActivity, activity.RegisterOptions{Name: activities.ScreenSanctionsName})

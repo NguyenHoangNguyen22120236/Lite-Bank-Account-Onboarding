@@ -123,7 +123,31 @@ variable "temporal_namespace" {
 }
 
 variable "temporal_task_queue" {
-  description = "Task queue shared with the separately operated Worker."
+  description = "Task queue shared by Main BE and Workers connected to the same application database."
   type        = string
   default     = "bank-onboarding"
+}
+
+variable "enable_worker" {
+  description = "Deploy the Worker Pool only after both services are ready and its image is pushed."
+  type        = bool
+  default     = false
+}
+
+variable "worker_image" {
+  description = "Versioned Artifact Registry worker image URI (prefer a digest)."
+  type        = string
+  default     = ""
+}
+
+variable "worker_instance_count" {
+  description = "Manual Worker Pool instance count; zero pauses polling without deleting the pool."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.worker_instance_count >= 0 && var.worker_instance_count <= 3 && floor(var.worker_instance_count) == var.worker_instance_count
+    error_message = "worker_instance_count must be an integer between 0 and 3."
+  }
 }
