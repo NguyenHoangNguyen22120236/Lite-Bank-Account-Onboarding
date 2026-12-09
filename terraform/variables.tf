@@ -43,3 +43,87 @@ variable "artifact_registry_name" {
   type        = string
   default     = "onboarding"
 }
+
+variable "enable_migration_job" {
+  description = "Provision the Job only; Terraform never executes migrations."
+  type        = bool
+  default     = false
+}
+
+variable "enable_thirdparty" {
+  type        = bool
+  default     = false
+  description = "Deploy Third-party after its image is pushed."
+}
+
+variable "enable_main_be" {
+  type        = bool
+  default     = false
+  description = "Deploy Main BE only after successful migration execution."
+}
+
+variable "application_image" {
+  description = "Versioned Artifact Registry application image URI (prefer a digest)."
+  type        = string
+  default     = ""
+}
+
+variable "thirdparty_image" {
+  description = "Versioned Artifact Registry thirdparty image URI (prefer a digest)."
+  type        = string
+  default     = ""
+}
+
+variable "migration_image" {
+  description = "Versioned Artifact Registry migration image URI (prefer a digest)."
+  type        = string
+  default     = ""
+}
+
+variable "database_secret_version" {
+  description = "Main BE database secret version; pin a numeric version for reproducible releases."
+  type        = string
+  default     = "latest"
+  validation {
+    condition     = can(regex("^(latest|[1-9][0-9]*)$", var.database_secret_version))
+    error_message = "Use latest or a positive numeric secret version."
+  }
+}
+
+variable "migration_database_secret_version" {
+  description = "Migration database secret version, separate from the runtime login."
+  type        = string
+  default     = "latest"
+  validation {
+    condition     = can(regex("^(latest|[1-9][0-9]*)$", var.migration_database_secret_version))
+    error_message = "Use latest or a positive numeric secret version."
+  }
+}
+
+variable "temporal_api_key_secret_version" {
+  description = "Temporal API key secret version."
+  type        = string
+  default     = "latest"
+  validation {
+    condition     = can(regex("^(latest|[1-9][0-9]*)$", var.temporal_api_key_secret_version))
+    error_message = "Use latest or a positive numeric secret version."
+  }
+}
+
+variable "temporal_address" {
+  description = "Temporal Cloud host:port endpoint, without a URL scheme."
+  type        = string
+  default     = ""
+}
+
+variable "temporal_namespace" {
+  description = "Exact Temporal Cloud namespace."
+  type        = string
+  default     = ""
+}
+
+variable "temporal_task_queue" {
+  description = "Task queue shared with the separately operated Worker."
+  type        = string
+  default     = "bank-onboarding"
+}

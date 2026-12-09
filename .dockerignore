@@ -2,6 +2,7 @@
 .git
 .github/
 .gitignore
+terraform/
 
 # IDE
 .vscode/
@@ -30,4 +31,5 @@ compose.yaml
 
 # Docker configuration
 Dockerfile
+Dockerfile.migration
 .dockerignore

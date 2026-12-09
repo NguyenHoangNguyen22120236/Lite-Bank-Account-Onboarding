@@ -88,7 +88,12 @@ func run() error {
 		_, _ = w.Write([]byte("application service healthy"))
 	})
 
-	addr := ":8080"
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	addr := ":" + port
 
 	slog.Info("Starting application HTTP server", "address", addr)
 
@@ -111,7 +116,7 @@ func run() error {
 		return err
 	case <-ctx.Done():
 		slog.Info("Shutting down application HTTP server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			_ = server.Close()

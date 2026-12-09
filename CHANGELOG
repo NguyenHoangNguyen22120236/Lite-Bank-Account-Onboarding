@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.24.0] - 2026-12-09
+
+Cloud Run services and database migration Job (PR 21).
+
+### Added
+
+- Define opt-in Main BE and Third-party Cloud Run v2 services with 1 vCPU, 512 MiB memory, concurrency 20, HTTP/2 forwarding, HTTP/1 health probes, JSON logging, and default HTTPS URLs. Configure Main BE for 0–3 instances and Third-party for one configured instance.
+- Define a migration Job with one task, parallelism one, no automatic retries, a 600-second timeout, and Direct VPC private-range egress. Inject the migration database secret as GOOSE_DBSTRING; Terraform does not execute migrations.
+- Add dedicated application, thirdparty, and migration runtime service accounts with secret-level accessor grants. Add the separate onboarding-migration-database-url secret container and configurable database/Temporal secret version references without managing secret payloads or database users in Terraform.
+- Add Dockerfile.migration using the existing Goose v3.24.3 dependency, SQL migrations, and a non-root Distroless runtime. Add make docker-build-migration while preserving the existing application Dockerfile.
+- Add image, deployment-stage, and Temporal configuration inputs; output enabled service URLs, the migration Job name, and runtime service accounts. Document versioned Artifact Registry images and manual migration-before-Main-BE deployment.
+
+### Changed
+
+- Honor PORT in both HTTP services while retaining local defaults 8080/8081. Preserve gRPC/h2c and enable HTTP/1 health probes in Third-party.
+- Add graceful interrupt/SIGTERM shutdown to Third-party and use an eight-second HTTP drain budget in both services.
+- Cap PostgreSQL pools at seven connections per instance, overriding DSN maximums and clamping configured minimums to the cap. Three configured Main BE instances budget up to 21 connections; allow additional headroom for rollout instances, migrations, and administration.
+- Exclude terraform/ from the Docker build context to keep local state and configuration out of image layers. Preserve local development and existing business behavior.
+- Use public Cloud Run ingress with invocation IAM checks disabled for the training deployment. Application authentication, a separate external load balancer, Cloud NAT, Worker Pools, and CI/CD deployment automation remain outside scope.
+
+### Verification
+
+- Earlier checks in this work passed Go tests, vet, workflowcheck, builds, Buf lint and generation consistency, Terraform formatting/validation, and all three Linux container builds. The migration image reported Goose v3.24.3, ran as 65532:65532, and validated SQL files without a database connection.
+- Local race checks were blocked by the installed C compiler's missing 64-bit support. PostgreSQL and live Temporal integration tests skipped without configured disposable endpoints. Existing repository-wide Go formatting issues remain outside this change; no new readiness/pool tests were added at the user's request.
+- Operator-provided execution output confirmed successful cloud migration; console screenshots showed both Cloud Run services ready and all five database tables present. Final public endpoint health checks and Worker-driven end-to-end onboarding have not been independently verified. This release-documentation update does not repeat deployment or application tests.
+
 ## [0.23.0] - 2026-12-08
 
 Temporal Cloud client configuration and Cloud SQL disk growth handling.

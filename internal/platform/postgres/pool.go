@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Open creates a pool with pgxpool defaults and verifies connectivity before
+// Open creates a pool capped at 7 connections and verifies connectivity before
 // returning. The caller supplies a context with an appropriate startup deadline
 // and owns closing the returned pool. Open never runs migrations.
 func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
@@ -20,6 +20,15 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, errors.New("postgres: invalid DSN")
+	}
+	// Bound per-instance database usage independently of CPU-based pgx defaults
+	// or connection-string overrides. Budget separately for rollout instances.
+	config.MaxConns = 7
+	if config.MinConns > config.MaxConns {
+		config.MinConns = config.MaxConns
+	}
+	if config.MinIdleConns > config.MaxConns {
+		config.MinIdleConns = config.MaxConns
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

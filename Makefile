@@ -2,7 +2,7 @@
 .PHONY: proto lint fmt vet workflowcheck test test-race test-coverage coverage-html build \
         ci up down logs run-app run-account mocks \
         run-thirdparty run-worker migrate-up migrate-status migrate-down \
-		docker-build docker-run docker-stop docker-network
+		docker-build docker-build-migration docker-run docker-stop docker-network
 
 proto:
 	buf lint
@@ -94,6 +94,10 @@ docker-build:
 	docker build --build-arg APP=application -t onboarding-application .
 	docker build --build-arg APP=thirdparty -t onboarding-thirdparty .
 	docker build --build-arg APP=worker -t onboarding-worker .
+
+# Builds only; migrations are never run by this target.
+docker-build-migration:
+	docker build -f Dockerfile.migration -t onboarding-migration .
 
 docker-run: docker-network
 	docker run -d --name application --network onboarding-network --env-file .env.docker -p 8080:8080 onboarding-application
