@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.25.0] - 2026-12-09
+
+Temporal Worker Pool deployment configuration (PR 22).
+
+### Added
+
+- Add an opt-in onboarding-worker Cloud Run v2 Worker Pool with 1 vCPU, 512 MiB memory, deletion protection, and manual scaling from zero to three instances, defaulting to one. Reuse the locked Google provider 7.46.2 without an upgrade.
+- Add a dedicated Worker runtime account with Secret Accessor only on onboarding-temporal-api-key. Reuse Temporal configuration and secret version inputs; derive both HTTPS service URLs from existing Cloud Run resources. Enable JSON logs without an HTTP listener, Direct VPC egress, or request concurrency configuration.
+- Add deployment inputs, capacity validation, service/image/Temporal preconditions, outputs, and example values.
+- Document Worker image build/tag/push, reviewed Terraform deployment, logs and pollers, synthetic end-to-end onboarding, manual scaling and pause/recovery checks, and isolation of task queues across databases.
+
+### Preserved
+
+- Existing Worker readiness already provides 30 Activity execution slots, 20 Workflow Task slots, and an eight-second stop timeout. Preserve workflow/Activity registrations, Cloud connectivity, HTTPS/h2c clients, shutdown, and business behavior. Reuse the existing Dockerfile with APP=worker; introduce no task queue rate limiting.
+
+### Verification
+
+- Terraform formatting and validation passed. The Linux amd64 Worker image built successfully as onboarding-worker:pr22-validation.
+- Ordinary Go tests and race tests with coverage passed for available tests. Vet, workflowcheck, builds, Buf lint/generation consistency, migration-file validation, and diff checks passed. Race verification used the installed 64-bit GCC.
+- PostgreSQL and live Temporal integration tests skipped because disposable test endpoints were not configured. Local application-layer statement coverage was service 97.0%, domain 100%, and repository 49.7%; the repository CI threshold therefore remains unverified with integration tests enabled.
+- Existing formatting issues remain in cmd/application/main.go, cmd/thirdparty/main.go, and internal/platform/postgres/pool.go. Protobuf regeneration produced no content changes and normalized generated-file formatting locally. No images were pushed, Terraform applied, or cloud deployment/scaling/end-to-end checks executed.
+
 ## [0.24.0] - 2026-12-09
 
 Cloud Run services and database migration Job (PR 21).
