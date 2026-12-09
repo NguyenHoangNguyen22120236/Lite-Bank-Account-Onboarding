@@ -57,6 +57,15 @@ Main BE and Third-party services and a manually executed migration Job; see
 [deployment stages](../cloud-run-deployment.md). Both services accept PORT and
 HTTP/1 health probes alongside gRPC/h2c. Main BE caps its pool at 7 connections;
 both services drain on SIGTERM. Runtime secret values remain outside Terraform.
+PR 22 adds an opt-in Cloud Run Worker Pool, manually scaled from zero to three
+instances (default one), with 1 vCPU and 512 MiB per instance. It polls Temporal
+Cloud and calls the resource-derived HTTPS service URLs over HTTP/2, without an
+HTTP listener or Direct VPC egress. Its dedicated account can read only the Temporal
+key secret and has no database grant. Each worker allows 30 concurrent Activities
+and 20 concurrent Workflow Tasks, drains for eight seconds, and emits JSON logs.
+Scaling changes capacity without changing workflow rules or durable idempotency.
+Local and cloud workers must not share a namespace/task queue when their service
+endpoints use different databases; Temporal may deliver any task to either worker.
 Account creation/number generation, customer/user/account management, notification
 delivery, and SendGrid are outside scope. Existing source/contracts remain retained
 compatibility artifacts. Internal APIs retain gRPC over HTTP/2 through ConnectRPC

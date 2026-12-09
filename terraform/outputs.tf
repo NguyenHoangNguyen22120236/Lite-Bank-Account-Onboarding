@@ -58,3 +58,13 @@ output "migration_job_name" {
 output "runtime_service_accounts" {
   value = { for name, account in google_service_account.runtime : name => account.email }
 }
+
+output "worker_pool_name" {
+  description = "Worker Pool name, or null when deployment is disabled."
+  value       = one(google_cloud_run_v2_worker_pool.onboarding[*].name)
+}
+
+output "worker_instance_count" {
+  description = "Configured manual instance count, or null when deployment is disabled."
+  value       = var.enable_worker ? var.worker_instance_count : null
+}

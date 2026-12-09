@@ -2,7 +2,12 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.24.0** — Cloud Run Main BE and Third-party services, a dedicated database migration Job, and runtime secret bindings (PR 21). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.25.0** — Optional Cloud Run Temporal Worker Pool with manual scaling and a dedicated runtime identity (PR 22). See [CHANGELOG](CHANGELOG) for release details.
+
+For cloud Worker builds, deployment, Task Queue poller checks, end-to-end onboarding,
+scaling, and recovery, follow the [Worker Pool runbook](docs/cloud-run-deployment.md#temporal-worker-pool-pr-22).
+Local and cloud workers must not consume the same Temporal namespace/task queue
+when their service endpoints connect to different databases.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 

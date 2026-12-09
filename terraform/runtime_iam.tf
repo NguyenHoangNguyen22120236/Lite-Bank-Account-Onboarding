@@ -1,5 +1,5 @@
 resource "google_service_account" "runtime" {
-  for_each = toset(["application", "thirdparty", "migration"])
+  for_each = toset(["application", "thirdparty", "migration", "worker"])
 
   account_id   = "onboarding-${each.key}"
   display_name = "Onboarding ${each.key} runtime"
@@ -11,6 +11,7 @@ locals {
   runtime_secrets = {
     application_database = { runtime = "application", secret = "onboarding-database-url" }
     application_temporal = { runtime = "application", secret = "onboarding-temporal-api-key" }
+    worker_temporal      = { runtime = "worker", secret = "onboarding-temporal-api-key" }
     migration_database   = { runtime = "migration", secret = "onboarding-migration-database-url" }
   }
 }
