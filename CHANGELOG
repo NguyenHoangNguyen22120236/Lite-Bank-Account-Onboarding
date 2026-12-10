@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.26.0] - 2026-12-09
+
+Temporal Serverless Workers, backpressure and load testing (PR 23).
+
+### Added
+
+- Opt-in Pinned Worker Deployment Versioning with deployment/build validation and unique process identities; preserve unversioned local defaults, bounded 30 Activity/20 Workflow Task concurrency and eight-second shutdown.
+- Shared server-side Activity dispatch rate, initially ten attempts/second including retries and persistence, with eager Activities disabled and invalid rates rejected.
+- Immutable build-keyed Cloud Run Worker Pools initialized at zero; Terraform ignores only Temporal-owned instance counts. Remove the separate legacy pool definition and its inputs/outputs; manual fallback operates the same versioned pools after disabling their controller. Existing deployed legacy pools require separately approved retirement before applying this removal.
+- Separate scaler account with pool-scoped read/update custom role, Temporal-specific impersonation trust and actAs only on the dedicated worker runtime account. Enable IAM Credentials API; add no scaler secret/database privileges.
+- Temporal Cloud UI registration guidance with explicit min/initial zero, maximum three per build, utilization 0.8 and stabilization 90s. Registration and promotion remain separate operator actions; no registration script is included.
+- Worker configuration tests and onboarding provider-throttling regression cases. Terraform tests and custom Go load harnesses are omitted; deployment performance testing uses a separate professional load-testing tool.
+- Deployment/version-retirement/fallback guidance, SDK compatibility and namespace eligibility gates, load acceptance evidence requirements and cold-start/queue-budget limitations.
+
+### Preserved
+
+- Business lifecycle, protobuf/schema, durable request identities, exact replays and existing Activity retry/deadline policy. No CREMA, Prometheus, custom autoscaling controller or cloud deployment automation is introduced.
+
+### Verification
+
+- Ordinary Go tests and race-enabled tests passed for available tests (race verification used the installed 64-bit GCC). Vet, build, workflow determinism, Buf lint, Terraform formatting/validation and diff checks passed.
+- PostgreSQL/live Temporal integration tests skipped because disposable test endpoints were not configured. Deployment load testing has not been run. Existing unrelated Go formatting issues remain in cmd/application/main.go, cmd/thirdparty/main.go and internal/platform/postgres/pool.go.
+- Live load/autoscaling, namespace eligibility, IAM connection/update access, actual instance lifecycle and Terraform drift checks require an approved disposable environment and remain unverified. No cloud resources were changed or versions registered/promoted.
+
 ## [0.25.0] - 2026-12-09
 
 Temporal Worker Pool deployment configuration (PR 22).
