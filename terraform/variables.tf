@@ -128,26 +128,42 @@ variable "temporal_task_queue" {
   default     = "bank-onboarding"
 }
 
-variable "enable_worker" {
-  description = "Deploy the Worker Pool only after both services are ready and its image is pushed."
-  type        = bool
-  default     = false
-}
-
-variable "worker_image" {
-  description = "Versioned Artifact Registry worker image URI (prefer a digest)."
+variable "temporal_worker_deployment_name" {
+  description = "Stable Temporal Worker Deployment name, shared by all managed builds."
   type        = string
-  default     = ""
+  default     = "onboarding"
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,39}$", var.temporal_worker_deployment_name))
+    error_message = "Use 1-40 lowercase letters, digits or hyphens, starting with a letter."
+  }
 }
 
-variable "worker_instance_count" {
-  description = "Manual Worker Pool instance count; zero pauses polling without deleting the pool."
-  type        = number
-  default     = 1
-  nullable    = false
-
+variable "worker_builds" {
+  description = "Opt-in immutable build ID to image mapping. Retain old builds until their pinned executions drain."
+  type        = map(object({ image = string }))
+  default     = {}
   validation {
-    condition     = var.worker_instance_count >= 0 && var.worker_instance_count <= 3 && floor(var.worker_instance_count) == var.worker_instance_count
-    error_message = "worker_instance_count must be an integer between 0 and 3."
+    condition     = alltrue([for build, config in var.worker_builds : can(regex("^[a-z0-9][a-z0-9-]{0,29}$", build)) && trimspace(config.image) != ""])
+    error_message = "Build IDs must be 1-30 lowercase letters/digits/hyphens with an initial letter/digit; each image must be nonblank."
+  }
+}
+
+variable "temporal_impersonator_service_account_emails" {
+  description = "Exact account-specific service account emails supplied by Temporal Cloud's Access setup. Never guess these identities."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = alltrue([for email in var.temporal_impersonator_service_account_emails : can(regex("^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\\.iam\\.gserviceaccount\\.com$", email))])
+    error_message = "Supply explicit Google service account emails from Temporal Cloud."
+  }
+}
+
+variable "worker_task_queue_activities_per_second" {
+  description = "Server-side Activity dispatch rate across all workers sharing the queue, including retries; use the same rate on all builds."
+  type        = number
+  default     = 10
+  validation {
+    condition     = var.worker_task_queue_activities_per_second > 0 && var.worker_task_queue_activities_per_second <= 100000
+    error_message = "Use a positive rate no greater than 100000 Activity attempts per second."
   }
 }

@@ -12,13 +12,21 @@ db_instance_name = "onboarding-postgres"
 enable_migration_job  = false
 enable_thirdparty     = false
 enable_main_be        = false
-enable_worker         = false
-worker_instance_count = 1
+
+# Serverless opt-in: retain each build until its pinned workflows drain.
+# Confirm a GCP-hosted Temporal namespace before enabling these pools.
+worker_builds = {}
+# worker_builds = {
+#   pr23-build-1 = { image = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/worker@sha256:..." }
+# }
+temporal_worker_deployment_name = "onboarding"
+# Copy exact identities from Temporal Cloud Workers > Create Worker Deployment > Access.
+temporal_impersonator_service_account_emails = []
+worker_task_queue_activities_per_second      = 10
 
 application_image = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/application:pr21-v1"
 thirdparty_image  = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/thirdparty:pr21-v1"
 migration_image   = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/migration:pr21-v1"
-worker_image      = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/onboarding/worker:pr22-v1"
 
 database_secret_version           = "1"
 migration_database_secret_version = "1"

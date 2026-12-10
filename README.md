@@ -2,10 +2,16 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.25.0** — Optional Cloud Run Temporal Worker Pool with manual scaling and a dedicated runtime identity (PR 22). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.26.0** — Temporal Serverless Worker deployment versioning, bounded queue dispatch, and deployment load-testing guidance (PR 23). See [CHANGELOG](CHANGELOG) for release details.
 
 For cloud Worker builds, deployment, Task Queue poller checks, end-to-end onboarding,
-scaling, and recovery, follow the [Worker Pool runbook](docs/cloud-run-deployment.md#temporal-worker-pool-pr-22).
+scaling, and recovery, follow the [Serverless Workers runbook](docs/temporal-serverless-workers.md)
+and [load-test guide](docs/worker-load-testing.md). Managed builds scale from zero
+to three instances through Temporal; Terraform leaves their counts alone. Manual
+fallback uses those same versioned pools after disabling their controller.
+Local workers remain unversioned by default. All pollers
+share a ten-Activity-attempts/second queue limit; per-process concurrency remains
+30 Activities and 20 Workflow Tasks. Verify GCP namespace eligibility before rollout.
 Local and cloud workers must not consume the same Temporal namespace/task queue
 when their service endpoints connect to different databases.
 

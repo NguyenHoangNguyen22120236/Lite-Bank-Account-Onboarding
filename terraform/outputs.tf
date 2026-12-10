@@ -59,12 +59,16 @@ output "runtime_service_accounts" {
   value = { for name, account in google_service_account.runtime : name => account.email }
 }
 
-output "worker_pool_name" {
-  description = "Worker Pool name, or null when deployment is disabled."
-  value       = one(google_cloud_run_v2_worker_pool.onboarding[*].name)
+output "managed_worker_pools" {
+  description = "Build to pool mapping for operator-run Temporal version registration; counts are owned by Temporal."
+  value       = { for build, pool in google_cloud_run_v2_worker_pool.managed : build => pool.name }
 }
 
-output "worker_instance_count" {
-  description = "Configured manual instance count, or null when deployment is disabled."
-  value       = var.enable_worker ? var.worker_instance_count : null
+output "worker_scaler_service_account" {
+  description = "Invoker identity for Temporal compute configuration; distinct from the worker runtime account."
+  value       = one(google_service_account.worker_scaler[*].email)
+}
+
+output "worker_deployment_name" {
+  value = var.temporal_worker_deployment_name
 }
