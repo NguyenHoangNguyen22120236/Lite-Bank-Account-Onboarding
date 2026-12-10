@@ -12,6 +12,16 @@ screening and reuses the same status Activity and policies.
 
 ## Outcome rules
 
+PR 23 retains these retry/deadline rules while adding a shared task-queue dispatch
+limit (initially ten Activity attempts/second), bounded instance concurrency and
+Temporal-managed scale-to-zero. Eager Activities are disabled. Queue limits include
+provider and persistence Activities and retries. Rate limits do not extend the
+60-second total budget: backlog and cold starts can exhaust it. Measure those
+boundaries in the [load suite](../worker-load-testing.md) before accepting rollout;
+do not automatically raise deadlines, reset histories or restart terminal records.
+All workers polling the same queue must agree on the rate. Cloud instance scaling
+and queue throttling do not provide an exact downstream RPC quota.
+
 Business negatives are not technical errors: identity mismatch rejects; sanctions
 match requires human review; banker rejection rejects. Transient failures retry
 before any terminal classification. FAILED_TECHNICAL is terminal, not resumable.

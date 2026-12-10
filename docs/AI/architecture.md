@@ -64,6 +64,26 @@ HTTP listener or Direct VPC egress. Its dedicated account can read only the Temp
 key secret and has no database grant. Each worker allows 30 concurrent Activities
 and 20 concurrent Workflow Tasks, drains for eight seconds, and emits JSON logs.
 Scaling changes capacity without changing workflow rules or durable idempotency.
+PR 23 replaces the separate manual pool definition with opt-in Temporal-managed
+Serverless Workers. Manual fallback operates those same versioned pools after
+disabling their Temporal controller; no additional fallback pool is provisioned.
+Each immutable build has its own Cloud Run pool and Pinned Worker Deployment Version;
+old pools remain available until their executions, including human-review waits,
+drain. Terraform creates managed pools at zero and ignores their instance counts.
+Temporal compute configuration sets minimum/initial zero, maximum three per build,
+target utilization 0.8 and scale-down stabilization 90 seconds. A separate scaler
+identity can read/update only named managed pools and actAs only the worker runtime
+account; Temporal's exact account identities can impersonate only the scaler.
+Worker concurrency remains 30 Activities / 20 Workflow Tasks per instance. All queue
+pollers configure the same ten Activity attempts/second rate and disable eager
+Activities. This includes persistence and retries, not just provider calls. Local
+workers remain unversioned by default. Cold starts/queueing consume the existing
+60-second Activity budget; rollout requires measured evidence, not changed workflow
+deadlines. Retained unversioned histories need their original worker or approved
+reconciliation; versioning is not a history migration. See the
+[serverless runbook](../temporal-serverless-workers.md) and
+[load acceptance checks](../worker-load-testing.md). GCP namespace eligibility and
+account-specific IAM access must be verified against the actual deployment.
 Local and cloud workers must not share a namespace/task queue when their service
 endpoints use different databases; Temporal may deliver any task to either worker.
 Account creation/number generation, customer/user/account management, notification
