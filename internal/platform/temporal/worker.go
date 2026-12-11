@@ -33,8 +33,9 @@ func WorkerOptionsFromEnv() (worker.Options, error) {
 		return worker.Options{}, errors.New("TEMPORAL_TASK_QUEUE_ACTIVITIES_PER_SECOND must be a finite positive number")
 	}
 	options := worker.Options{
-		Identity:                               "onboarding-" + uuid.NewString(),
-		MaxConcurrentActivityExecutionSize:     30,
+		Identity:                           "onboarding-" + uuid.NewString(),
+		MaxConcurrentActivityExecutionSize: 30,
+		// MaxConcurrentActivityTaskPollers: ,
 		MaxConcurrentWorkflowTaskExecutionSize: 20,
 		WorkerStopTimeout:                      8 * time.Second,
 		TaskQueueActivitiesPerSecond:           rate,
