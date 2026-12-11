@@ -2,7 +2,7 @@
 
 A Go backend training project for a lightweight bank account onboarding workflow. The API design covers starting an application, accepting terms, submitting identity details, verifying identity, screening sanctions, reviewing applications, and checking progress.
 
-Current version: **0.26.0** — Temporal Serverless Worker deployment versioning, bounded queue dispatch, and deployment load-testing guidance (PR 23). See [CHANGELOG](CHANGELOG) for release details.
+Current version: **0.27.0** — k6 onboarding load scenarios, API submission reports, and deployment monitoring guidance (PR 24). See [CHANGELOG](CHANGELOG) for release details.
 
 For cloud Worker builds, deployment, Task Queue poller checks, end-to-end onboarding,
 scaling, and recovery, follow the [Serverless Workers runbook](docs/temporal-serverless-workers.md)
@@ -10,10 +10,22 @@ and [load-test guide](docs/worker-load-testing.md). Managed builds scale from ze
 to three instances through Temporal; Terraform leaves their counts alone. Manual
 fallback uses those same versioned pools after disabling their controller.
 Local workers remain unversioned by default. All pollers
-share a ten-Activity-attempts/second queue limit; per-process concurrency remains
+share a configurable queue limit defaulting to ten Activity attempts/second; per-process concurrency remains
 30 Activities and 20 Workflow Tasks. Verify GCP namespace eligibility before rollout.
 Local and cloud workers must not consume the same Temporal namespace/task queue
 when their service endpoints connect to different databases.
+
+The [k6 load suite](loadtest/README.md) provides smoke, baseline, stress, and spike
+scenarios through StartApplication, AcceptTerms, and SubmitIdentity. Arrival rates
+are applications per second; successful submissions normally make three client
+requests and trigger asynchronous workflow processing. Per-API latency, errors,
+throughput, optional retries, JSON/HTML summaries, and request/application records
+support investigation. Reports measure API submission, not workflow completion.
+Use the [monitoring checklist](docs/worker-load-testing.md) to correlate results
+with Temporal history/backlog, worker scaling, downstream services, and database
+state. Four Activity starts per successful approval compete for the shared queue
+rate; stress/spike defaults exceed the initial 10/s limit and can exhaust the
+unchanged 60-second Activity budget. Provider fault injection is not included.
 
 The project uses Protocol Buffers and Connect RPC. StartApplication persists PENDING_TERMS_ACCEPTANCE, then ensures Temporal startup after commit using application_id as workflow ID. Same-request retries resolve persisted data and startup; terminal application replays skip Temporal. Startup never advances business status. AcceptTerms atomically records acceptance and PENDING_IDENTITY_SUBMISSION, then sends TermsAccepted after commit. SubmitIdentity atomically saves identity and PENDING_IDENTITY_VERIFICATION, then sends IdentitySubmitted after commit. Both actions redeliver exact nonterminal replays without business writes and skip signaling for terminal replays. Customer actions use PostgreSQL row locks and durable replay. The worker consumes terms then identity, verifies persisted identity in an Activity, and persists the result through a separate status Activity. After confirmed pending-sanctions persistence, a separate Activity retrieves persisted identity and screens sanctions. The workflow persists terminal APPROVED for clear=true, or PENDING_HUMAN_REVIEW for clear=false and waits for a human decision. ReviewApplication submits a Temporal Update; RecordReviewActivity calls Main BE to atomically persist the review audit, request result, and terminal application fields. Exact review replay returns the durable result, including after workflow closure. Identity mismatch completes after persisted rejection. Expiration is optional later work; account creation and notifications are outside scope. Local PostgreSQL and Temporal infrastructure runs through Docker Compose.
 
@@ -56,6 +68,7 @@ The project uses Protocol Buffers and Connect RPC. StartApplication persists PEN
 |-- go.mod
 |-- go.sum
 |-- migrations/                    # Goose SQL migrations for application-owned tables
+|-- loadtest/                      # k6 scenarios, synthetic fixtures, submission metrics and run guidance
 |-- terraform/                     # GCP foundation, Cloud Run services/Job, runtime IAM and secret references
 |-- Dockerfile                     # Existing application, thirdparty, and worker image build
 |-- Dockerfile.migration           # Non-root Goose image with SQL migrations

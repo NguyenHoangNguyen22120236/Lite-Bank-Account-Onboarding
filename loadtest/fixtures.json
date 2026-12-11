@@ -1,0 +1,6 @@
+[
+  {"idNumber":"000000000001","fullName":"Mock Citizen","dateOfBirth":"1990-01-01","idExpiryDate":"2040-01-01","phoneNumber":"0900000000"},
+  {"idNumber":"000000000003","fullName":"Mock Citizen Three","dateOfBirth":"1995-03-20","idExpiryDate":"2042-03-20","phoneNumber":"0900000000"},
+  {"idNumber":"000000000004","fullName":"Mock Citizen Four","dateOfBirth":"2000-09-10","idExpiryDate":"2043-09-10","phoneNumber":"0900000000"},
+  {"idNumber":"000000000006","fullName":"Mock Citizen Six","dateOfBirth":"1992-02-29","idExpiryDate":"2044-02-29","phoneNumber":"0900000000"}
+]
