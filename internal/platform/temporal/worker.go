@@ -35,6 +35,7 @@ func WorkerOptionsFromEnv() (worker.Options, error) {
 	options := worker.Options{
 		Identity:                               "onboarding-" + uuid.NewString(),
 		MaxConcurrentActivityExecutionSize:     30,
+		// MaxConcurrentActivityTaskPollers: ,
 		MaxConcurrentWorkflowTaskExecutionSize: 20,
 		WorkerStopTimeout:                      8 * time.Second,
 		TaskQueueActivitiesPerSecond:           rate,

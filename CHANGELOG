@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.27.0] - 2026-12-11
+
+k6 onboarding load testing and deployment monitoring (PR 24).
+
+### Added
+
+- External k6 smoke, baseline, stress, and spike arrival-rate scenarios through StartApplication, AcceptTerms, and SubmitIdentity using ConnectRPC JSON and synthetic identity fixtures.
+- Configurable application arrival rates, VU limits, request timeouts, per-API latency/error thresholds, submission-success thresholds, and dropped-iteration limits. Optional bounded client retries reuse exact payloads and are counted separately from Temporal retries.
+- Per-API request, latency, error, and retry metrics, submission metrics, terminal/JSON/standalone HTML summaries, and run-correlated request/application JSONL records without identity payloads.
+- Bash execution examples, configuration and fixture guidance, uncertain-request reconciliation instructions, and a monitoring checklist covering Temporal backlog/history, worker instance lifecycle, downstream services, database pressure, and backlog draining.
+
+### Limitations and verification
+
+- Reports establish API submission outcomes only; workflow completion and persisted terminal state require separate Temporal/database reconciliation. No workflow-history collector or provider fault injection is included.
+- Preserve the configurable queue rate default of ten Activity attempts/second, per-worker concurrency, business behavior, and existing Activity retry/deadline policies. Stress/spike defaults exceed the initial queue budget and may produce queue timeouts even after workers scale out.
+- Operator-provided stress-test screenshots show completed and failed workflows, with sampled failures showing sanctions Activity ScheduleToStart timeouts. They do not establish provider throttling, a complete failure breakdown, or a certified capacity limit.
+- This release-documentation update does not rerun application tests or cloud load tests. No new automated tests are included in the current change set.
+
 ## [0.26.0] - 2026-12-09
 
 Temporal Serverless Workers, backpressure and load testing (PR 23).
