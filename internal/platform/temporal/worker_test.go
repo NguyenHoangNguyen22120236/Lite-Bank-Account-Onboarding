@@ -11,7 +11,7 @@ import (
 
 func clearWorkerEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"TEMPORAL_WORKER_USE_VERSIONING", "TEMPORAL_WORKER_DEPLOYMENT_NAME", "TEMPORAL_WORKER_BUILD_ID", "TEMPORAL_TASK_QUEUE_ACTIVITIES_PER_SECOND"} {
+	for _, key := range []string{"TEMPORAL_WORKER_MAX_CONCURRENT_ACTIVITY_EXECUTION_SIZE", "TEMPORAL_WORKER_ACTIVITIES_PER_SECOND", "TEMPORAL_WORKER_MAX_CONCURRENT_ACTIVITY_TASK_POLLERS", "TEMPORAL_WORKER_MAX_CONCURRENT_WORKFLOW_TASK_EXECUTION_SIZE", "TEMPORAL_WORKER_MAX_CONCURRENT_WORKFLOW_TASK_POLLERS", "TEMPORAL_WORKER_USE_VERSIONING", "TEMPORAL_WORKER_DEPLOYMENT_NAME", "TEMPORAL_WORKER_BUILD_ID", "TEMPORAL_TASK_QUEUE_ACTIVITIES_PER_SECOND"} {
 		t.Setenv(key, "")
 	}
 }
@@ -21,10 +21,10 @@ func TestWorkerOptionsLocalDefaults(t *testing.T) {
 	options, err := WorkerOptionsFromEnv()
 	require.NoError(t, err)
 	require.Equal(t, worker.DeploymentOptions{}, options.DeploymentOptions)
-	require.Equal(t, 30, options.MaxConcurrentActivityExecutionSize)
-	require.Equal(t, 20, options.MaxConcurrentWorkflowTaskExecutionSize)
+	require.Equal(t, 1000, options.MaxConcurrentActivityExecutionSize)
+	require.Equal(t, 1000, options.MaxConcurrentWorkflowTaskExecutionSize)
 	require.Equal(t, 8*time.Second, options.WorkerStopTimeout)
-	require.Equal(t, 10.0, options.TaskQueueActivitiesPerSecond)
+	require.Equal(t, 100000.0, options.TaskQueueActivitiesPerSecond)
 	require.True(t, options.DisableEagerActivities)
 	require.NotEmpty(t, options.Identity)
 }
@@ -42,8 +42,8 @@ func TestWorkerOptionsVersionedDeployment(t *testing.T) {
 	require.Equal(t, workflow.VersioningBehaviorPinned, options.DeploymentOptions.DefaultVersioningBehavior)
 	require.Equal(t, 2.5, options.TaskQueueActivitiesPerSecond)
 	require.True(t, options.DisableEagerActivities)
-	require.Equal(t, 30, options.MaxConcurrentActivityExecutionSize)
-	require.Equal(t, 20, options.MaxConcurrentWorkflowTaskExecutionSize)
+	require.Equal(t, 1000, options.MaxConcurrentActivityExecutionSize)
+	require.Equal(t, 1000, options.MaxConcurrentWorkflowTaskExecutionSize)
 	require.Equal(t, 8*time.Second, options.WorkerStopTimeout)
 }
 

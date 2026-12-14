@@ -5,7 +5,7 @@ resource "google_cloud_run_v2_worker_pool" "managed" {
 
   name                = "onboarding-worker-${each.key}"
   location            = var.region
-  deletion_protection = true
+  deletion_protection = false
 
   scaling {
     scaling_mode          = "MANUAL"
@@ -29,7 +29,7 @@ resource "google_cloud_run_v2_worker_pool" "managed" {
           TEMPORAL_WORKER_USE_VERSIONING            = "true"
           TEMPORAL_WORKER_DEPLOYMENT_NAME           = var.temporal_worker_deployment_name
           TEMPORAL_WORKER_BUILD_ID                  = each.key
-          TEMPORAL_TASK_QUEUE_ACTIVITIES_PER_SECOND = tostring(var.worker_task_queue_activities_per_second)
+          TEMPORAL_WORKER_MAX_CONCURRENT_ACTIVITY_TASK_POLLERS = "30"
           APPLICATION_SERVICE_URL                   = try(google_cloud_run_v2_service.onboarding["application"].uri, "")
           THIRD_PARTY_SERVICE_URL                   = try(google_cloud_run_v2_service.onboarding["thirdparty"].uri, "")
         }
