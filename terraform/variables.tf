@@ -157,13 +157,3 @@ variable "temporal_impersonator_service_account_emails" {
     error_message = "Supply explicit Google service account emails from Temporal Cloud."
   }
 }
-
-variable "worker_task_queue_activities_per_second" {
-  description = "Server-side Activity dispatch rate across all workers sharing the queue, including retries; use the same rate on all builds."
-  type        = number
-  default     = 10
-  validation {
-    condition     = var.worker_task_queue_activities_per_second > 0 && var.worker_task_queue_activities_per_second <= 100000
-    error_message = "Use a positive rate no greater than 100000 Activity attempts per second."
-  }
-}

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.28.0] - 2026-12-11
+
+Environment-configurable Temporal worker settings.
+
+### Added
+
+- Environment overrides for Activity and Workflow Task concurrency, Activity rates per worker and task queue, and Activity and Workflow Task poller counts, documented in `.env.example` and README.
+- Startup validation for positive integer concurrency/poller values (at least two for Workflow Task settings) and finite positive Activity rates.
+
+### Changed
+
+- Unset or empty settings use explicit defaults matching Temporal SDK v1.51.0: 1000 concurrent Activity executions and Workflow Tasks, 100000 Activity attempts/second per worker and task queue, and two pollers for each task type.
+- Replace previous defaults of 30 concurrent Activities, 20 concurrent Workflow Tasks, and ten queue Activity attempts/second. Existing explicit environment overrides still apply; operators can set these values to retain previous limits.
+- Update worker configuration tests for the new defaults and isolate the added environment variables. Preserve eight-second shutdown, disabled eager Activities, and deployment versioning.
+
+### Verification
+
+- `go test ./internal/platform/temporal ./cmd/worker` passed locally. No cloud deployment or load testing was performed.
+
 ## [0.27.0] - 2026-12-11
 
 k6 onboarding load testing and deployment monitoring (PR 24).
